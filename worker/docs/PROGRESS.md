@@ -22,3 +22,9 @@
 - Visual status page (flow + architecture diagrams): https://claude.ai/artifact/EY8zynvRNDNCTXmtg5VhcS (update it with progress).
 
 **Not yet verified:** a real Gemini call (team stays on mock), S3/DynamoDB writes, Docker build, CI run on GitHub.
+
+## 2026-12-13: token-saving observation (branch `feat/token-saving-observation`)
+- Tests first (14 new, red commit), then implementation. 30 tests passing.
+- Measured on the stub (step 8 with 7 steps of history): prompt text 1,820 → 1,345 chars (−26%);
+  desktop image 1280×800 PNG 31 KB → 768×480 JPEG 12.6 KB (−64% pixels, −60% bytes). Mobile stays 390 px wide.
+- Real token savings not measured yet (needs a Gemini key); `debug.json` now logs `usage` per run.
