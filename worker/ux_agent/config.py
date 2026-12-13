@@ -40,7 +40,14 @@ class Config:
 
     # LLM
     llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "mock"))  # mock | gemini | openai | bedrock
-    gemini_model: str = field(default_factory=lambda: _env("GEMINI_MODEL", "gemini-2.5-flash-lite"))
+    gemini_model: str = field(default_factory=lambda: _env("GEMINI_MODEL", "gemini-2.5-flash-lite"))      # cheap: every step
+    gemini_summary_model: str = field(default_factory=lambda: _env("GEMINI_SUMMARY_MODEL", "gemini-2.5-flash"))  # stronger: once per run
+    openai_summary_model: str | None = field(default_factory=lambda: _env("OPENAI_SUMMARY_MODEL"))
+    bedrock_summary_model_id: str | None = field(default_factory=lambda: _env("BEDROCK_SUMMARY_MODEL_ID"))
+    # Observation (token saving)
+    observation_mode: str = field(default_factory=lambda: _env("OBSERVATION_MODE", "hybrid"))  # hybrid | text
+    image_max_width: int = field(default_factory=lambda: _env_int("IMAGE_MAX_WIDTH", 768))
+    summary_images: int = field(default_factory=lambda: _env_int("SUMMARY_IMAGES", 4))  # screenshots the critique model re-checks
     bedrock_model_id: str = field(default_factory=lambda: _env("BEDROCK_MODEL_ID", "anthropic.claude-3-haiku-20240307-v1:0"))
     aws_region: str = field(default_factory=lambda: _env("AWS_REGION", _env("AWS_DEFAULT_REGION", "us-east-1")))
     openai_base_url: str = field(default_factory=lambda: _env("OPENAI_BASE_URL", "https://api.openai.com/v1"))
@@ -69,6 +76,8 @@ class Config:
             raise ValueError("MAX_STEPS must be between 1 and 10 (course safety cap)")
         if self.step_delay_min < 0 or self.step_delay_max < self.step_delay_min:
             raise ValueError("bad STEP_DELAY_MIN/MAX")
+        if self.observation_mode not in ("hybrid", "text"):
+            raise ValueError("OBSERVATION_MODE must be hybrid or text")
         if self.viewport not in ("desktop", "mobile"):
             raise ValueError("VIEWPORT must be desktop or mobile")
         if not re.fullmatch(r"[A-Za-z0-9_\-]+", self.job_id or ""):

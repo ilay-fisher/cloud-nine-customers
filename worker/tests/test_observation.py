@@ -8,11 +8,12 @@ from ux_agent.observation import compact_history, format_elements, prepare_image
 
 
 def _png(w, h):
+    import random
+    rnd = random.Random(1)
     buf = io.BytesIO()
     img = Image.new("RGB", (w, h), "white")
-    for x in range(0, w, 7):  # some detail so compression is realistic
-        for y in range(0, h, 50):
-            img.putpixel((x, y), (x % 255, 30, 200))
+    for _ in range(w * h // 40):  # photo/anti-aliased-text-like detail so compression is realistic
+        img.putpixel((rnd.randrange(w), rnd.randrange(h)), (rnd.randrange(256), rnd.randrange(256), rnd.randrange(256)))
     img.save(buf, "PNG")
     return buf.getvalue()
 

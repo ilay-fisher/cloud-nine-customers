@@ -9,10 +9,11 @@ from urllib.parse import urlparse
 
 from .browser import ActionError, BrowserSession
 from .config import Config
-from .llm import StepContext, make_llm
+from .llm import StepContext, make_llm, user_prompt
 from .loop_guard import LoopGuard
+from .observation import prepare_image
 from .personas import get_persona
-from .report import blended_score, build_report, contract_step, formula_score, validate_report
+from .report import blended_score, build_report, contract_step, formula_score, merge_critiques, validate_report
 from .storage import Storage
 
 log = logging.getLogger(__name__)
@@ -37,6 +38,9 @@ def run(cfg: Config) -> dict:
     session = BrowserSession(cfg.viewport, storage.local_path(f"{prefix}/_video_tmp/x").parent,
                              headless=cfg.headless, chromium_path=cfg.chromium_path, allowed_hosts=allowed)
     video_ok = False
+    obs = {"mode": cfg.observation_mode, "imageMaxWidth": cfg.image_max_width,
+           "pngBytes": 0, "imageBytesSent": 0, "promptChars": 0}
+    sent_images: dict[int, tuple[bytes, str]] = {}
     try:
         session.__enter__()
         session.goto(cfg.url)
@@ -47,10 +51,16 @@ def run(cfg: Config) -> dict:
             shot = storage.local_path(f"{prefix}/step_{n}.png")
             elements = session.mark_and_screenshot(shot)
             state = session.state_fingerprint()
+            png = shot.read_bytes()
+            img, mime = prepare_image(png, cfg.image_max_width)  # small JPEG for the model; report keeps the PNG
+            sent_images[n] = (img, mime)
             ctx = StepContext(persona=persona, goal=cfg.goal, language=lang, step_number=n,
                               max_steps=cfg.max_steps, url=session.url, title=session.title(),
-                              elements=elements, screenshot_png=shot.read_bytes(),
-                              history=decisions, warning=guard.warning(state))
+                              elements=elements, image=img if cfg.observation_mode == "hybrid" else None,
+                              image_mime=mime, history=decisions, warning=guard.warning(state))
+            obs["pngBytes"] += len(png)
+            obs["imageBytesSent"] += len(ctx.image or b"")
+            obs["promptChars"] += len(user_prompt(ctx))
             try:
                 d = llm.decide(ctx)
             except Exception as e:  # noqa: BLE001
@@ -103,12 +113,18 @@ def run(cfg: Config) -> dict:
             tmp.rmdir()
 
     steps = [contract_step(prefix, d["stepNumber"], d) for d in decisions]
-    f_score = formula_score(steps, goal_achieved)
+    # The stronger summary model re-checks the steps that had friction (or the last ones) and may correct them.
+    flagged = [st["stepNumber"] for st in steps if st["frictionSeverity"] != "LOW"] or [st["stepNumber"] for st in steps]
+    review = [] if cfg.observation_mode == "text" else \
+        [(n, *sent_images[n]) for n in flagged[-cfg.summary_images:] if n in sent_images] if cfg.summary_images else []
     try:
-        s = llm.summarize(persona, cfg.goal, lang, steps, goal_achieved) if steps else {"summary": stop_reason, "uxScore": None}
+        s = llm.summarize(persona, cfg.goal, lang, steps, goal_achieved, images=review) if steps \
+            else {"summary": stop_reason, "uxScore": None, "stepCritiques": []}
     except Exception as e:  # noqa: BLE001
         log.warning("summary call failed: %s", e)
-        s = {"summary": stop_reason, "uxScore": None}
+        s = {"summary": stop_reason, "uxScore": None, "stepCritiques": []}
+    merge_critiques(steps, s.get("stepCritiques"))
+    f_score = formula_score(steps, goal_achieved)  # after corrections
     ux = blended_score(f_score, s["uxScore"]) if status == "COMPLETED" else 0
 
     report = build_report(cfg.job_id, persona.id, status, ux, s["summary"], steps, video_available=video_ok)
@@ -119,6 +135,7 @@ def run(cfg: Config) -> dict:
     storage.local_path(f"{prefix}/report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     debug = {"stopReason": stop_reason, "goalAchieved": goal_achieved, "formulaScore": f_score,
              "llmScore": s["uxScore"], "llm": llm.name, "durationSec": round(time.monotonic() - t0, 1),
+             "observation": {**obs, "summaryImages": len(review)}, "usage": llm.usage,
              "steps": [{k: d.get(k) for k in ("stepNumber", "url", "state", "result")} for d in decisions]}
     storage.local_path(f"{prefix}/debug.json").write_text(json.dumps(debug, ensure_ascii=False, indent=2), encoding="utf-8")
 

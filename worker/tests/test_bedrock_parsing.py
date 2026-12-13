@@ -22,6 +22,7 @@ class FakeClient:
 
 def test_bedrock_tool_use():
     llm = BedrockLLM.__new__(BedrockLLM)
+    super(BedrockLLM, llm).__init__()
     llm.model_id, llm.client = "m", FakeClient()
     ctx = StepContext(get_persona("skeptical_buyer"), "goal", "he", 1, 10, "u", "t",
                       [{"id": 2, "tag": "a", "text": "מוצר", "href": "p.html", "type": None}], b"\x89PNG")

@@ -60,6 +60,25 @@
     return t.slice(0, 80);
   };
 
+  // UX hints the model cannot reliably see in a small JPEG.
+  const rgb = (c) => { const m = c.match(/[\d.]+/g); return m ? m.map(Number) : [0, 0, 0, 1]; };
+  const lum = ([r, g, b]) => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+  const bgOf = (el) => { for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      const c = rgb(getComputedStyle(n).backgroundColor); if (c.length < 4 || c[3] > 0.5) return c; }
+    return [255, 255, 255]; };
+  const hintsFor = (el, r) => {
+    const st = getComputedStyle(el), h = [];
+    const fg = lum(rgb(st.color)), bg = lum(bgOf(el));
+    const ratio = (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+    const hasText = (el.innerText || el.value || '').trim().length > 0;
+    if (hasText && ratio < 3) h.push('low-contrast');
+    if (hasText && parseFloat(st.fontSize) < 12) h.push('tiny-text');
+    if (r.width < 24 || r.height < 24) h.push('small-target');
+    if (r.bottom > vh || r.top < 0) h.push('partly-offscreen');
+    return h;
+  };
+
   // Keep the outermost interactive element when they nest (e.g. <a><button>).
   const candidates = Array.from(document.querySelectorAll(SELECTOR)).filter(isVisible);
   const elements = candidates.filter(el => !candidates.some(o => o !== el && o.contains(el) && o.matches('a[href],button')));
@@ -87,7 +106,8 @@
       role: el.getAttribute('role') || null,
       text: label(el),
       href: el.getAttribute('href') || null,
-      bbox: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]
+      bbox: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)],
+      hints: hintsFor(el, r)
     });
     if (draw) {
       const c = COLORS[i % COLORS.length];

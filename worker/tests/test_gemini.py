@@ -115,4 +115,4 @@ def test_summary(monkeypatch, fake_http):
     calls, queue = fake_http
     queue.append(_resp({"summary": "קשה למצוא סינון", "uxScore": 140}))
     s = GeminiLLM("m").summarize(get_persona("non_tech_user"), "g", "he", [], False)
-    assert s == {"summary": "קשה למצוא סינון", "uxScore": 100}  # clamped
+    assert s == {"summary": "קשה למצוא סינון", "uxScore": 100, "stepCritiques": []}  # clamped

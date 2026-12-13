@@ -16,6 +16,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
+from .observation import compact_history, format_elements
 from .personas import Persona
 
 log = logging.getLogger(__name__)
@@ -56,6 +57,16 @@ SUMMARY_TOOL = {
         "properties": {
             "summary": {"type": "string", "description": "2-3 sentences: main friction points and whether the goal was reached."},
             "uxScore": {"type": "integer", "minimum": 0, "maximum": 100, "description": "Overall UX score for this persona."},
+            "stepCritiques": {
+                "type": "array",
+                "description": "Only for steps whose friction you would rate differently after seeing the whole session.",
+                "items": {"type": "object", "properties": {
+                    "stepNumber": {"type": "integer"},
+                    "frictionSeverity": {"type": "string", "enum": SEVERITIES},
+                    "issueDescription": {"type": "string"},
+                    "recommendation": {"type": "string"}},
+                    "required": ["stepNumber", "frictionSeverity", "issueDescription", "recommendation"]},
+            },
         },
         "required": ["summary", "uxScore"],
     },
@@ -72,9 +83,10 @@ class StepContext:
     url: str
     title: str
     elements: list[dict]
-    screenshot_png: bytes
+    image: bytes | None            # what the model sees (downscaled JPEG, or None in text-only mode)
     history: list[dict] = field(default_factory=list)  # previous steps (thought/action/result)
     warning: str | None = None  # e.g. loop warning from the guard
+    image_mime: str = "image/png"
 
 
 # ---------------------------------------------------------------- prompts
@@ -93,39 +105,17 @@ def system_prompt(persona: Persona, language: str) -> str:
     )
 
 
-def _elements_text(elements: list[dict], limit: int = 60) -> str:
-    lines = []
-    for e in elements[:limit]:
-        bits = [f"[{e['id']}]", e["tag"]]
-        if e.get("type"):
-            bits.append(f"type={e['type']}")
-        if e.get("text"):
-            bits.append(f'"{e["text"]}"')
-        if e.get("href"):
-            bits.append(f"href={e['href'][:60]}")
-        lines.append(" ".join(bits))
-    if len(elements) > limit:
-        lines.append(f"... {len(elements) - limit} more")
-    return "\n".join(lines) or "(no interactive elements visible - consider scrolling)"
-
-
 def user_prompt(ctx: StepContext) -> str:
-    hist = "\n".join(
-        f"Step {h['stepNumber']}: {h['action']['type']}"
-        + (f" #{h['action'].get('elementId')}" if h['action'].get('elementId') is not None else "")
-        + (f" '{h['action'].get('value')}'" if h['action'].get('value') else "")
-        + f" -> {h.get('result', '')}. Thought: {h['thought']}"
-        for h in ctx.history[-8:]
-    ) or "(this is the first step)"
     parts = [
         f"GOAL: {ctx.goal}",
-        f"Step {ctx.step_number} of max {ctx.max_steps}. Current page: {ctx.title} ({ctx.url})",
-        f"Previous steps:\n{hist}",
-        f"Marked elements on this screenshot:\n{_elements_text(ctx.elements)}",
+        f"Step {ctx.step_number} of max {ctx.max_steps}. Page: {ctx.title} ({ctx.url})",
+        f"Previous steps:\n{compact_history(ctx.history)}",
+        f"Marked elements (hints come from computed styles):\n{format_elements(ctx.elements)}",
     ]
     if ctx.warning:
         parts.append(f"WARNING: {ctx.warning}")
-    parts.append("Look at the screenshot and call record_step.")
+    parts.append("Look at the screenshot and call record_step." if ctx.image
+                 else "No screenshot this step: judge from the element list and hints, then call record_step.")
     return "\n\n".join(parts)
 
 
@@ -159,38 +149,65 @@ def _extract_json(text: str) -> dict:
 
 
 # ---------------------------------------------------------------- providers
+def _clamp_score(v) -> int:
+    try:
+        return max(0, min(100, int(v)))
+    except (TypeError, ValueError):
+        return 50
+
+
 class LLM:
     name = "base"
+
+    def __init__(self):
+        self.usage = {"calls": 0, "inputTokens": 0, "outputTokens": 0}
+
+    def _count(self, inp, out):
+        self.usage["calls"] += 1
+        self.usage["inputTokens"] += int(inp or 0)
+        self.usage["outputTokens"] += int(out or 0)
 
     def decide(self, ctx: StepContext) -> dict:
         raise NotImplementedError
 
-    def summarize(self, persona: Persona, goal: str, language: str, steps: list[dict], goal_achieved: bool) -> dict:
+    def summarize(self, persona: Persona, goal: str, language: str, steps: list[dict], goal_achieved: bool,
+                  images: list | None = None) -> dict:
+        """images: [(stepNumber, bytes, mime)] for the steps worth a second look."""
         raise NotImplementedError
+
+    @staticmethod
+    def _summary_out(out: dict) -> dict:
+        crit = out.get("stepCritiques") or []
+        return {"summary": str(out.get("summary", "")), "uxScore": _clamp_score(out.get("uxScore")),
+                "stepCritiques": [c for c in crit if isinstance(c, dict)]}
 
     def _summary_prompt(self, goal, steps, goal_achieved):
         lines = [f"{s['stepNumber']}. [{s['frictionSeverity']}] {s['thought']} | issue: {s['issueDescription']}" for s in steps]
         return (f"GOAL: {goal}\nGoal reached: {goal_achieved}\nSteps:\n" + "\n".join(lines) +
-                "\n\nScore 0-100 where 100 = effortless, 0 = impossible. Call record_summary.")
+                "\n\nYou are the senior UX reviewer for this session. Attached screenshots (if any) are the steps "
+                "flagged with friction, labelled by step number. Correct any step's severity/issue/recommendation in "
+                "stepCritiques if needed. Score 0-100 where 100 = effortless, 0 = impossible. Call record_summary.")
 
 
 class BedrockLLM(LLM):
     name = "bedrock"
 
-    def __init__(self, model_id: str, region: str):
+    def __init__(self, model_id: str, region: str, summary_model_id: str | None = None):
+        super().__init__()
         import boto3
+        self.summary_model_id = summary_model_id or model_id
         from botocore.config import Config as BotoConfig
         self.model_id = model_id
         self.client = boto3.client("bedrock-runtime", region_name=region,
                                    config=BotoConfig(retries={"max_attempts": 3, "mode": "adaptive"}, read_timeout=60))
 
-    def _call(self, system: str, content: list, tool: dict) -> dict:
+    def _call(self, system: str, content: list, tool: dict, model_id: str | None = None) -> dict:
         tool_config = {
             "tools": [{"toolSpec": {"name": tool["name"], "description": tool["description"],
                                     "inputSchema": {"json": tool["schema"]}}}],
             "toolChoice": {"tool": {"name": tool["name"]}},
         }
-        kwargs = dict(modelId=self.model_id, system=[{"text": system}],
+        kwargs = dict(modelId=model_id or self.model_id, system=[{"text": system}],
                       messages=[{"role": "user", "content": content}],
                       inferenceConfig={"maxTokens": 1000, "temperature": 0.2}, toolConfig=tool_config)
         try:
@@ -202,7 +219,7 @@ class BedrockLLM(LLM):
             tool_config["toolChoice"] = {"any": {}}
             resp = self.client.converse(**kwargs)
         usage = resp.get("usage", {})
-        log.info("bedrock tokens in=%s out=%s", usage.get("inputTokens"), usage.get("outputTokens"))
+        self._count(usage.get("inputTokens"), usage.get("outputTokens"))
         for block in resp["output"]["message"]["content"]:
             if "toolUse" in block:
                 return block["toolUse"]["input"]
@@ -210,30 +227,36 @@ class BedrockLLM(LLM):
         return _extract_json(text)
 
     def decide(self, ctx: StepContext) -> dict:
-        content = [{"text": user_prompt(ctx)},
-                   {"image": {"format": "png", "source": {"bytes": ctx.screenshot_png}}}]
+        content = [{"text": user_prompt(ctx)}]
+        if ctx.image:
+            content.append({"image": {"format": ctx.image_mime.split("/")[-1], "source": {"bytes": ctx.image}}})
         return normalize_step(self._call(system_prompt(ctx.persona, ctx.language), content, STEP_TOOL))
 
-    def summarize(self, persona, goal, language, steps, goal_achieved):
-        out = self._call(system_prompt(persona, language),
-                         [{"text": self._summary_prompt(goal, steps, goal_achieved)}], SUMMARY_TOOL)
-        return {"summary": str(out.get("summary", "")), "uxScore": _clamp_score(out.get("uxScore"))}
+    def summarize(self, persona, goal, language, steps, goal_achieved, images=None):
+        content = [{"text": self._summary_prompt(goal, steps, goal_achieved)}]
+        for n, data, mime in images or []:
+            content += [{"text": f"Screenshot of step {n}:"},
+                        {"image": {"format": mime.split("/")[-1], "source": {"bytes": data}}}]
+        out = self._call(system_prompt(persona, language), content, SUMMARY_TOOL, self.summary_model_id)
+        return self._summary_out(out)
 
 
 class OpenAICompatLLM(LLM):
     """Fallback: OpenAI, or any OpenAI-compatible API (Gemini, OpenRouter, Groq...). Key in OPENAI_API_KEY."""
     name = "openai"
 
-    def __init__(self, base_url: str, model: str):
+    def __init__(self, base_url: str, model: str, summary_model: str | None = None):
+        super().__init__()
+        self.summary_model = summary_model or model
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.key = os.environ.get("OPENAI_API_KEY")
         if not self.key:
             raise RuntimeError("OPENAI_API_KEY is not set")
 
-    def _call(self, system: str, user_content: list, tool: dict) -> dict:
+    def _call(self, system: str, user_content: list, tool: dict, model: str | None = None) -> dict:
         body = {
-            "model": self.model, "temperature": 0.2, "max_tokens": 1000,
+            "model": model or self.model, "temperature": 0.2, "max_tokens": 1000,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user_content}],
             "tools": [{"type": "function", "function": {"name": tool["name"], "description": tool["description"],
                                                          "parameters": tool["schema"]}}],
@@ -250,28 +273,26 @@ class OpenAICompatLLM(LLM):
                 if attempt == 2:
                     raise
                 time.sleep(2 ** attempt)
+        u = data.get("usage", {})
+        self._count(u.get("prompt_tokens"), u.get("completion_tokens"))
         msg = data["choices"][0]["message"]
         if msg.get("tool_calls"):
             return json.loads(msg["tool_calls"][0]["function"]["arguments"])
         return _extract_json(msg.get("content", ""))
 
     def decide(self, ctx: StepContext) -> dict:
-        img = base64.b64encode(ctx.screenshot_png).decode()
-        content = [{"type": "text", "text": user_prompt(ctx)},
-                   {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{img}"}}]
+        content = [{"type": "text", "text": user_prompt(ctx)}]
+        if ctx.image:
+            img = base64.b64encode(ctx.image).decode()
+            content.append({"type": "image_url", "image_url": {"url": f"data:{ctx.image_mime};base64,{img}"}})
         return normalize_step(self._call(system_prompt(ctx.persona, ctx.language), content, STEP_TOOL))
 
-    def summarize(self, persona, goal, language, steps, goal_achieved):
-        out = self._call(system_prompt(persona, language),
-                         [{"type": "text", "text": self._summary_prompt(goal, steps, goal_achieved)}], SUMMARY_TOOL)
-        return {"summary": str(out.get("summary", "")), "uxScore": _clamp_score(out.get("uxScore"))}
-
-
-def _clamp_score(v) -> int:
-    try:
-        return max(0, min(100, int(v)))
-    except (TypeError, ValueError):
-        return 50
+    def summarize(self, persona, goal, language, steps, goal_achieved, images=None):
+        content = [{"type": "text", "text": self._summary_prompt(goal, steps, goal_achieved)}]
+        for n, data, mime in images or []:
+            content += [{"type": "text", "text": f"Screenshot of step {n}:"},
+                        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode()}"}}]
+        return self._summary_out(self._call(system_prompt(persona, language), content, SUMMARY_TOOL, self.summary_model))
 
 
 class GeminiLLM(LLM):
@@ -282,16 +303,18 @@ class GeminiLLM(LLM):
     BASE = "https://generativelanguage.googleapis.com/v1beta"
     RETRY_CODES = {429, 500, 502, 503, 504}
 
-    def __init__(self, model: str, base_url: str | None = None):
+    def __init__(self, model: str, base_url: str | None = None, summary_model: str | None = None):
+        super().__init__()
         self.model = model
+        self.summary_model = summary_model or model
         self.base_url = (base_url or self.BASE).rstrip("/")
         self.key = os.environ.get("GEMINI_API_KEY")
         if not self.key:
             raise RuntimeError("GEMINI_API_KEY is not set (free key: https://aistudio.google.com/apikey)")
 
-    def _post(self, body: dict) -> dict:
+    def _post(self, body: dict, model: str) -> dict:
         req = urllib.request.Request(
-            f"{self.base_url}/models/{self.model}:generateContent", data=json.dumps(body).encode(),
+            f"{self.base_url}/models/{model}:generateContent", data=json.dumps(body).encode(),
             headers={"x-goog-api-key": self.key, "Content-Type": "application/json"}, method="POST")
         for attempt in range(4):
             try:
@@ -305,7 +328,8 @@ class GeminiLLM(LLM):
                 time.sleep(wait)
         raise RuntimeError("unreachable")
 
-    def _call(self, system: str, parts: list, tool: dict) -> dict:
+    def _call(self, system: str, parts: list, tool: dict, model: str | None = None) -> dict:
+        model = model or self.model
         body = {
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": parts}],
@@ -313,7 +337,7 @@ class GeminiLLM(LLM):
                                  "responseMimeType": "application/json", "responseJsonSchema": tool["schema"]},
         }
         try:
-            data = self._post(body)
+            data = self._post(body, model)
         except urllib.error.HTTPError as e:
             detail = e.read().decode(errors="replace") if hasattr(e, "read") else ""
             if e.code != 400 or "schema" not in (detail + str(e.msg)).lower():
@@ -322,9 +346,9 @@ class GeminiLLM(LLM):
             body["generationConfig"].pop("responseJsonSchema")
             hint = f"Reply ONLY with a JSON object matching this JSON Schema:\n{json.dumps(tool['schema'])}\n\n"
             body["contents"][0]["parts"] = [{"text": hint + parts[0]["text"]}] + parts[1:]
-            data = self._post(body)
+            data = self._post(body, model)
         usage = data.get("usageMetadata", {})
-        log.info("gemini tokens in=%s out=%s", usage.get("promptTokenCount"), usage.get("candidatesTokenCount"))
+        self._count(usage.get("promptTokenCount"), usage.get("candidatesTokenCount"))
         cands = data.get("candidates") or []
         if not cands:
             raise ValueError(f"gemini returned no candidates: {data.get('promptFeedback')}")
@@ -335,14 +359,17 @@ class GeminiLLM(LLM):
             return _extract_json(text)
 
     def decide(self, ctx: StepContext) -> dict:
-        parts = [{"text": user_prompt(ctx)},
-                 {"inlineData": {"mimeType": "image/png", "data": base64.b64encode(ctx.screenshot_png).decode()}}]
+        parts = [{"text": user_prompt(ctx)}]
+        if ctx.image:
+            parts.append({"inlineData": {"mimeType": ctx.image_mime, "data": base64.b64encode(ctx.image).decode()}})
         return normalize_step(self._call(system_prompt(ctx.persona, ctx.language), parts, STEP_TOOL))
 
-    def summarize(self, persona, goal, language, steps, goal_achieved):
-        out = self._call(system_prompt(persona, language),
-                         [{"text": self._summary_prompt(goal, steps, goal_achieved)}], SUMMARY_TOOL)
-        return {"summary": str(out.get("summary", "")), "uxScore": _clamp_score(out.get("uxScore"))}
+    def summarize(self, persona, goal, language, steps, goal_achieved, images=None):
+        parts = [{"text": self._summary_prompt(goal, steps, goal_achieved)}]
+        for n, data, mime in images or []:
+            parts += [{"text": f"Screenshot of step {n}:"},
+                      {"inlineData": {"mimeType": mime, "data": base64.b64encode(data).decode()}}]
+        return self._summary_out(self._call(system_prompt(persona, language), parts, SUMMARY_TOOL, self.summary_model))
 
 
 class MockLLM(LLM):
@@ -359,6 +386,7 @@ class MockLLM(LLM):
     ]
 
     def __init__(self):
+        super().__init__()
         self.tried: set[tuple[str, int]] = set()
         self.added = False  # do not go to cart/checkout before adding something
 
@@ -391,22 +419,22 @@ class MockLLM(LLM):
             "issueDescription": "הפעולה הבאה לא גלויה במסך" if he else "Next action not visible",
             "recommendation": "", "goalAchieved": False})
 
-    def summarize(self, persona, goal, language, steps, goal_achieved):
+    def summarize(self, persona, goal, language, steps, goal_achieved, images=None):
         n = len(steps)
         if language == "he":
             s = f"הפרסונה {persona.name_he} {'הגיעה' if goal_achieved else 'לא הגיעה'} למטרה אחרי {n} צעדים (מצב mock)."
         else:
             s = f"Persona {persona.id} {'reached' if goal_achieved else 'did not reach'} the goal in {n} steps (mock mode)."
-        return {"summary": s, "uxScore": 70 if goal_achieved else 35}
+        return {"summary": s, "uxScore": 70 if goal_achieved else 35, "stepCritiques": []}
 
 
 def make_llm(cfg) -> LLM:
     if cfg.llm_provider == "gemini":
-        return GeminiLLM(cfg.gemini_model)
+        return GeminiLLM(cfg.gemini_model, summary_model=cfg.gemini_summary_model)
     if cfg.llm_provider == "bedrock":
-        return BedrockLLM(cfg.bedrock_model_id, cfg.aws_region)
+        return BedrockLLM(cfg.bedrock_model_id, cfg.aws_region, cfg.bedrock_summary_model_id)
     if cfg.llm_provider == "openai":
-        return OpenAICompatLLM(cfg.openai_base_url, cfg.openai_model)
+        return OpenAICompatLLM(cfg.openai_base_url, cfg.openai_model, cfg.openai_summary_model)
     if cfg.llm_provider == "mock":
         return MockLLM()
     raise ValueError(f"unknown LLM_PROVIDER {cfg.llm_provider}")
