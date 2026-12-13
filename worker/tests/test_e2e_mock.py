@@ -23,3 +23,13 @@ def test_full_run(env, stub_url, viewport, monkeypatch):
     debug = json.loads((d / "debug.json").read_text())
     assert debug["goalAchieved"], debug
     assert report["steps"][-1]["action"]["type"] == "done"
+
+
+def test_mobile_screenshot_is_css_size(env, stub_url):
+    """Mobile devices render at 3x; screenshots sent to the LLM must stay at CSS size (fewer tokens)."""
+    import struct
+    cfg = Config(job_id="t-size", url=stub_url, persona="non_tech_user", viewport="mobile", max_steps=1)
+    run(cfg)
+    png = (env / "reports" / "t-size" / "non_tech_user" / "step_1.png").read_bytes()
+    width, height = struct.unpack(">II", png[16:24])
+    assert (width, height) == (390, 664) or width == 390
