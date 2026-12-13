@@ -32,4 +32,4 @@ def test_mobile_screenshot_is_css_size(env, stub_url):
     run(cfg)
     png = (env / "reports" / "t-size" / "non_tech_user" / "step_1.png").read_bytes()
     width, height = struct.unpack(">II", png[16:24])
-    assert (width, height) == (390, 664) or width == 390
+    assert width == 390

@@ -104,7 +104,7 @@ class BrowserSession:
         """Draw numbered boxes, take the screenshot, remove the boxes. Returns the id->selector map."""
         self.elements = self.page.evaluate(SOM_JS, {"draw": True})
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.page.screenshot(path=str(path), full_page=False)
+        self.page.screenshot(path=str(path), full_page=False, scale="css")
         self.page.evaluate("document.getElementById('__som_overlay__')?.remove()")
         return self.elements
 
