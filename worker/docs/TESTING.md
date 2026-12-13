@@ -13,6 +13,7 @@ pytest -q tests/test_gemini.py # one file
 | `test_report.py` | contract shape, keys, score formula, normalising bad model output |
 | `test_bedrock_parsing.py` | Bedrock request + tool-use parsing (fake client) |
 | `test_gemini.py` | Gemini request shape, auth header, retries, schema fallback (fake HTTP) |
+| `test_som_labels.py` | Set-of-Mark labels for form fields (duplicate label-for, wrapping label, aria-label, placeholder) |
 | `test_handoff.py` | handoff provider: writes prompt + screenshot, reads decision file, timeout, summary |
 | `test_e2e_mock.py` | full run on `demo_stub/` with the mock LLM, desktop + mobile: SoM, actions, video, report |
 
