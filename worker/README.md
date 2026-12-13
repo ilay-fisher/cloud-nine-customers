@@ -43,7 +43,7 @@ New behaviour gets a failing test first (commit "tests ... (red)"), then the cod
 | `ux_agent/browser.py` | Playwright: viewports, video, screenshots, actions, host allow-list |
 | `ux_agent/som.js` | Set-of-Mark: finds clickables, draws numbered boxes, returns id → selector map |
 | `ux_agent/personas.py` | 4 fixed personas |
-| `ux_agent/llm.py` | prompts, JSON schemas, providers: mock (default), Gemini, OpenAI-compatible, Bedrock |
+| `ux_agent/llm.py` | prompts, JSON schemas, providers: mock (default), handoff (file-based, Claude as brain), Gemini, OpenAI-compatible, Bedrock |
 | `ux_agent/loop_guard.py` | stops on repeats, A-B-A-B oscillation, no progress, 3 errors in a row |
 | `ux_agent/agent.py` | the loop |
 | `ux_agent/report.py` | contract report + uxScore + validator |

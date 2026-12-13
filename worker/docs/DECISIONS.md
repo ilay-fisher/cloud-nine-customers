@@ -19,4 +19,5 @@
 | 2026-12-13 | Default `GEMINI_MODEL=gemini-2.5-flash-lite` (env) | cheap vision model listed with structured output support; verify in AI Studio before first real call | to verify |
 | 2026-12-13 | Gemini key sent in `x-goog-api-key` header, never in URL | keys in URLs leak into logs | done |
 | 2026-12-13 | Test-first workflow: failing test commit, then implementation commit | ilay's rule | in use |
+| 2026-12-13 | `handoff` LLM provider: Claude writes each step decision to a file until there is an API key; local only, raise `MAX_RUNTIME_SECONDS` when using it | ilay: "you are the reasoning for now, API later" | done |
 | 2026-12-13 | Monorepo `cloud-nine-customers` (private) with worker/, infra-backend/, frontend/, demo-site/ + CI running worker tests | ilay; Tal should be an owner → GitHub org suggested | waiting on repo creation |

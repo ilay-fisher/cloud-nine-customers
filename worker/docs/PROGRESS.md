@@ -22,3 +22,11 @@
 - Visual status page (flow + architecture diagrams): https://claude.ai/artifact/EY8zynvRNDNCTXmtg5VhcS (update it with progress).
 
 **Not yet verified:** a real Gemini call (team stays on mock), S3/DynamoDB writes, Docker build, CI run on GitHub.
+
+## 2026-12-13: first runs on a real website (demoblaze.com)
+- Cloud env "cloud-nine-customers" allows only demoblaze.com hosts. Goal: "Find a phone under $400 and reach checkout".
+- `demoblaze-001`, mock LLM: plumbing and Set-of-Mark work on a real site, but the mock clicked the logo and scrolled until stopped. uxScore 14 (desktop + mobile).
+- New `handoff` provider (test-first: red 5 tests, then green): pauses each step, writes `step_N.png` + `step_N.prompt.txt`, waits for `step_N.decision.json`. Claude acts as the persona brain until there is an API key.
+- `demoblaze-002`, Claude as brain: non_tech_user desktop reached checkout in 5 steps (uxScore 77); impatient_mobile_shopper mobile in 7 steps (uxScore 40). Run with `MAX_RUNTIME_SECONDS=1800` because think time counts.
+- Bug found: SoM gives form inputs the label of the field above (Name box labelled "Total: 360"). To fix test-first.
+- Results on the status page (#real); raw files in project files `part1-worker/demo/demoblaze*/`. 21 tests passing.
