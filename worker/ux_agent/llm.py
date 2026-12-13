@@ -3,6 +3,8 @@
   * bedrock - Amazon Bedrock Converse API with forced tool use (kept in case Bedrock becomes available)
   * openai  - any OpenAI-compatible endpoint
   * mock    - deterministic heuristic, no network; runs the whole loop locally for free
+  * handoff - pauses each step and waits for a decision file written by an outside reasoner
+              (Claude in a dev session, until the team has an API key). Local use only.
 """
 from __future__ import annotations
 
@@ -400,7 +402,46 @@ class MockLLM(LLM):
         return {"summary": s, "uxScore": 70 if goal_achieved else 35}
 
 
+class HandoffLLM(LLM):
+    """Writes step_N.png + step_N.prompt.txt to a folder and waits for step_N.decision.json
+    (same JSON as the record_step tool). The summary works the same way with summary.*.
+    Write the decision to a temp name and rename it, so a half-written file is never read."""
+    name = "handoff"
+
+    def __init__(self, directory, timeout_s: float = 600, poll_s: float = 0.5):
+        from pathlib import Path
+        self.dir = Path(directory)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.timeout_s, self.poll_s = timeout_s, poll_s
+
+    def _ask(self, key: str, prompt: str) -> dict:
+        answer = self.dir / f"{key}.decision.json"
+        answer.unlink(missing_ok=True)
+        (self.dir / f"{key}.prompt.txt").write_text(prompt, encoding="utf-8")
+        log.info("handoff: waiting for %s", answer)
+        end = time.monotonic() + self.timeout_s
+        while time.monotonic() < end:
+            if answer.exists():
+                return json.loads(answer.read_text(encoding="utf-8"))
+            time.sleep(self.poll_s)
+        raise TimeoutError(f"no decision in {answer} after {self.timeout_s}s")
+
+    def decide(self, ctx: StepContext) -> dict:
+        key = f"step_{ctx.step_number}"
+        (self.dir / f"{key}.png").write_bytes(ctx.screenshot_png)
+        prompt = (system_prompt(ctx.persona, ctx.language) + "\n\n" + user_prompt(ctx) +
+                  f"\n\nScreenshot: {self.dir / (key + '.png')}\nAnswer with the record_step JSON in {key}.decision.json")
+        return normalize_step(self._ask(key, prompt))
+
+    def summarize(self, persona, goal, language, steps, goal_achieved):
+        out = self._ask("summary", self._summary_prompt(goal, steps, goal_achieved) +
+                        "\nAnswer with {\"summary\": ..., \"uxScore\": 0-100} in summary.decision.json")
+        return {"summary": str(out.get("summary", "")), "uxScore": _clamp_score(out.get("uxScore"))}
+
+
 def make_llm(cfg) -> LLM:
+    if cfg.llm_provider == "handoff":
+        return HandoffLLM(cfg.resolved_handoff_dir, cfg.handoff_timeout_s)
     if cfg.llm_provider == "gemini":
         return GeminiLLM(cfg.gemini_model)
     if cfg.llm_provider == "bedrock":

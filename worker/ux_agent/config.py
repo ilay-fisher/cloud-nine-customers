@@ -39,12 +39,14 @@ class Config:
     allowed_hosts: str = field(default_factory=lambda: _env("ALLOWED_HOSTS", ""))  # comma list; empty = start URL's host only
 
     # LLM
-    llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "mock"))  # mock | gemini | openai | bedrock
+    llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "mock"))  # mock | gemini | openai | bedrock | handoff
     gemini_model: str = field(default_factory=lambda: _env("GEMINI_MODEL", "gemini-2.5-flash-lite"))
     bedrock_model_id: str = field(default_factory=lambda: _env("BEDROCK_MODEL_ID", "anthropic.claude-3-haiku-20240307-v1:0"))
     aws_region: str = field(default_factory=lambda: _env("AWS_REGION", _env("AWS_DEFAULT_REGION", "us-east-1")))
     openai_base_url: str = field(default_factory=lambda: _env("OPENAI_BASE_URL", "https://api.openai.com/v1"))
     openai_model: str = field(default_factory=lambda: _env("OPENAI_MODEL", "gpt-4o-mini"))
+    handoff_dir: str | None = field(default_factory=lambda: _env("HANDOFF_DIR"))  # handoff provider only
+    handoff_timeout_s: float = field(default_factory=lambda: _env_float("HANDOFF_TIMEOUT_SECONDS", 600))
     language: str = field(default_factory=lambda: _env("REPORT_LANGUAGE", "auto"))  # auto | he | en
 
     # Output
@@ -57,6 +59,10 @@ class Config:
     @property
     def report_prefix(self) -> str:
         return f"reports/{self.job_id}/{self.persona}"
+
+    @property
+    def resolved_handoff_dir(self) -> str:
+        return self.handoff_dir or os.path.join(self.output_dir, "handoff", self.job_id, self.persona)
 
     @property
     def resolved_language(self) -> str:
