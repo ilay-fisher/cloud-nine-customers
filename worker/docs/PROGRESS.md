@@ -18,4 +18,7 @@
 - Local monorepo with CI workflow (`.github/workflows/worker-tests.yml`, runs pytest in the Playwright image).
 - 15 tests passing. `docs/sample-report.json` added for the frontend mock.
 
+- Screenshots now at CSS-pixel size (mobile 390 px instead of 1170) via a test-first change. 16 tests passing.
+- Visual status page (flow + architecture diagrams): https://claude.ai/artifact/EY8zynvRNDNCTXmtg5VhcS (update it with progress).
+
 **Not yet verified:** a real Gemini call (team stays on mock), S3/DynamoDB writes, Docker build, CI run on GitHub.

@@ -16,7 +16,7 @@ cd demo_stub && python -m http.server 8000
 # terminal 2: one persona run with the free mock LLM
 python run.py --persona non_tech_user --url http://localhost:8000/index.html
 python run.py --persona impatient_mobile_shopper --viewport mobile --headed   # watch it
-pytest -q                                   # 15 tests incl. full desktop + mobile runs
+pytest -q                                   # 16 tests incl. full desktop + mobile runs
 ```
 Output: `out/reports/{jobId}/{personaId}/` → `step_N.png`, `session.webm`, `report.json`, `debug.json`
 (same keys as in S3, so the cloud upload is a 1:1 copy).
