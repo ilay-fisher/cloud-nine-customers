@@ -16,19 +16,24 @@ cd demo_stub && python -m http.server 8000
 # terminal 2: one persona run with the free mock LLM
 python run.py --persona non_tech_user --url http://localhost:8000/index.html
 python run.py --persona impatient_mobile_shopper --viewport mobile --headed   # watch it
-pytest -q                                   # 8 tests incl. full desktop + mobile runs
+pytest -q                                   # 15 tests incl. full desktop + mobile runs
 ```
 Output: `out/reports/{jobId}/{personaId}/` → `step_N.png`, `session.webm`, `report.json`, `debug.json`
 (same keys as in S3, so the cloud upload is a 1:1 copy).
 
-## Real LLM
+## Real LLM (later; the team uses the mock for now)
+Bedrock is **not** available in the student lab, so the production/PoC provider is **Gemini** (free tier).
 ```bash
-# Bedrock (paste the Learner Lab "AWS CLI" credentials into ~/.aws/credentials first; they expire every 4h)
-python run.py --llm bedrock --persona skeptical_buyer
-BEDROCK_MODEL_ID=<model id from Bedrock console> python run.py --llm bedrock
-# Fallback if Bedrock is blocked: any OpenAI-compatible API
-OPENAI_API_KEY=... python run.py --llm openai
+export GEMINI_API_KEY=...            # https://aistudio.google.com/apikey
+python run.py --llm gemini --persona skeptical_buyer
+GEMINI_MODEL=<model> python run.py --llm gemini
+OPENAI_API_KEY=... python run.py --llm openai    # any OpenAI-compatible API, if a paid PoC budget appears
 ```
+Free-tier note: requests per minute are limited; the 2–3 s sleep plus retry/backoff on 429 handles one persona,
+3 parallel personas may hit the limit (see `docs/PLAN.md`).
+
+## Working test-first
+New behaviour gets a failing test first (commit "tests ... (red)"), then the code. See `docs/TESTING.md`.
 
 ## Layout
 | file | what |
@@ -38,7 +43,7 @@ OPENAI_API_KEY=... python run.py --llm openai
 | `ux_agent/browser.py` | Playwright: viewports, video, screenshots, actions, host allow-list |
 | `ux_agent/som.js` | Set-of-Mark: finds clickables, draws numbered boxes, returns id → selector map |
 | `ux_agent/personas.py` | 4 fixed personas |
-| `ux_agent/llm.py` | prompts, tool schemas, Bedrock / OpenAI-compatible / mock providers |
+| `ux_agent/llm.py` | prompts, JSON schemas, providers: mock (default), Gemini, OpenAI-compatible, Bedrock |
 | `ux_agent/loop_guard.py` | stops on repeats, A-B-A-B oscillation, no progress, 3 errors in a row |
 | `ux_agent/agent.py` | the loop |
 | `ux_agent/report.py` | contract report + uxScore + validator |

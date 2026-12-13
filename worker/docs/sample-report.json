@@ -1,0 +1,58 @@
+{
+  "jobId": "demo1",
+  "personaId": "non_tech_user",
+  "status": "COMPLETED",
+  "uxScore": 77,
+  "videoKey": "reports/demo1/non_tech_user/session.webm",
+  "summary": "הפרסונה משתמש לא טכנולוגי הגיעה למטרה אחרי 4 צעדים (מצב mock).",
+  "steps": [
+    {
+      "stepNumber": 1,
+      "screenshotKey": "reports/demo1/non_tech_user/step_1.png",
+      "thought": "אני מחפש את השלב הבא (product) ולוחץ על 'אוזניות אלחוטיות'.",
+      "action": {
+        "type": "click",
+        "elementId": 4
+      },
+      "frictionSeverity": "MEDIUM",
+      "issueDescription": "אין סינון מחיר גלוי ברשימת המוצרים",
+      "recommendation": "להציג סרגל סינון מחיר בראש העמוד"
+    },
+    {
+      "stepNumber": 2,
+      "screenshotKey": "reports/demo1/non_tech_user/step_2.png",
+      "thought": "אני מחפש את השלב הבא (add) ולוחץ על 'הוסף לסל'.",
+      "action": {
+        "type": "click",
+        "elementId": 3
+      },
+      "frictionSeverity": "LOW",
+      "issueDescription": "",
+      "recommendation": ""
+    },
+    {
+      "stepNumber": 3,
+      "screenshotKey": "reports/demo1/non_tech_user/step_3.png",
+      "thought": "אני מחפש את השלב הבא (checkout) ולוחץ על 'מעבר לתשלום'.",
+      "action": {
+        "type": "click",
+        "elementId": 5
+      },
+      "frictionSeverity": "MEDIUM",
+      "issueDescription": "כפתור המעבר לתשלום קשה לזיהוי",
+      "recommendation": "להדגיש את כפתור התשלום בצבע בולט"
+    },
+    {
+      "stepNumber": 4,
+      "screenshotKey": "reports/demo1/non_tech_user/step_4.png",
+      "thought": "הגעתי למסך התשלום, המטרה הושגה.",
+      "action": {
+        "type": "done",
+        "elementId": null
+      },
+      "frictionSeverity": "LOW",
+      "issueDescription": "",
+      "recommendation": ""
+    }
+  ]
+}

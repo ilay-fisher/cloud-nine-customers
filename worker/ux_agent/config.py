@@ -39,7 +39,8 @@ class Config:
     allowed_hosts: str = field(default_factory=lambda: _env("ALLOWED_HOSTS", ""))  # comma list; empty = start URL's host only
 
     # LLM
-    llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "mock"))  # mock | bedrock | openai
+    llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "mock"))  # mock | gemini | openai | bedrock
+    gemini_model: str = field(default_factory=lambda: _env("GEMINI_MODEL", "gemini-2.5-flash-lite"))
     bedrock_model_id: str = field(default_factory=lambda: _env("BEDROCK_MODEL_ID", "anthropic.claude-3-haiku-20240307-v1:0"))
     aws_region: str = field(default_factory=lambda: _env("AWS_REGION", _env("AWS_DEFAULT_REGION", "us-east-1")))
     openai_base_url: str = field(default_factory=lambda: _env("OPENAI_BASE_URL", "https://api.openai.com/v1"))

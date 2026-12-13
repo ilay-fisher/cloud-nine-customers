@@ -1,6 +1,7 @@
 """LLM layer. One interface, three providers:
-  * bedrock - Amazon Bedrock Converse API with forced tool use (structured JSON)
-  * openai  - any OpenAI-compatible endpoint (fallback if Bedrock is blocked in the Learner Lab)
+  * gemini  - Google Gemini API, structured JSON output (production/PoC; Bedrock is not in the student lab)
+  * bedrock - Amazon Bedrock Converse API with forced tool use (kept in case Bedrock becomes available)
+  * openai  - any OpenAI-compatible endpoint
   * mock    - deterministic heuristic, no network; runs the whole loop locally for free
 """
 from __future__ import annotations
@@ -11,6 +12,7 @@ import logging
 import os
 import re
 import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
@@ -215,7 +217,7 @@ class BedrockLLM(LLM):
     def summarize(self, persona, goal, language, steps, goal_achieved):
         out = self._call(system_prompt(persona, language),
                          [{"text": self._summary_prompt(goal, steps, goal_achieved)}], SUMMARY_TOOL)
-        return {"summary": str(out.get("summary", "")), "uxScore": int(out.get("uxScore", 50))}
+        return {"summary": str(out.get("summary", "")), "uxScore": _clamp_score(out.get("uxScore"))}
 
 
 class OpenAICompatLLM(LLM):
@@ -262,7 +264,85 @@ class OpenAICompatLLM(LLM):
     def summarize(self, persona, goal, language, steps, goal_achieved):
         out = self._call(system_prompt(persona, language),
                          [{"type": "text", "text": self._summary_prompt(goal, steps, goal_achieved)}], SUMMARY_TOOL)
-        return {"summary": str(out.get("summary", "")), "uxScore": int(out.get("uxScore", 50))}
+        return {"summary": str(out.get("summary", "")), "uxScore": _clamp_score(out.get("uxScore"))}
+
+
+def _clamp_score(v) -> int:
+    try:
+        return max(0, min(100, int(v)))
+    except (TypeError, ValueError):
+        return 50
+
+
+class GeminiLLM(LLM):
+    """Google Gemini REST API with structured output (responseJsonSchema). Key in GEMINI_API_KEY.
+    Retries 429/5xx with backoff (free tier is rate limited); if the model rejects the schema field,
+    retries once in plain JSON mode with the schema written into the prompt."""
+    name = "gemini"
+    BASE = "https://generativelanguage.googleapis.com/v1beta"
+    RETRY_CODES = {429, 500, 502, 503, 504}
+
+    def __init__(self, model: str, base_url: str | None = None):
+        self.model = model
+        self.base_url = (base_url or self.BASE).rstrip("/")
+        self.key = os.environ.get("GEMINI_API_KEY")
+        if not self.key:
+            raise RuntimeError("GEMINI_API_KEY is not set (free key: https://aistudio.google.com/apikey)")
+
+    def _post(self, body: dict) -> dict:
+        req = urllib.request.Request(
+            f"{self.base_url}/models/{self.model}:generateContent", data=json.dumps(body).encode(),
+            headers={"x-goog-api-key": self.key, "Content-Type": "application/json"}, method="POST")
+        for attempt in range(4):
+            try:
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    return json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                if e.code not in self.RETRY_CODES or attempt == 3:
+                    raise
+                wait = 2 ** attempt * 2
+                log.warning("gemini HTTP %s, retry in %ss", e.code, wait)
+                time.sleep(wait)
+        raise RuntimeError("unreachable")
+
+    def _call(self, system: str, parts: list, tool: dict) -> dict:
+        body = {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1000,
+                                 "responseMimeType": "application/json", "responseJsonSchema": tool["schema"]},
+        }
+        try:
+            data = self._post(body)
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode(errors="replace") if hasattr(e, "read") else ""
+            if e.code != 400 or "schema" not in (detail + str(e.msg)).lower():
+                raise
+            log.warning("model rejected responseJsonSchema; retrying with the schema in the prompt")
+            body["generationConfig"].pop("responseJsonSchema")
+            hint = f"Reply ONLY with a JSON object matching this JSON Schema:\n{json.dumps(tool['schema'])}\n\n"
+            body["contents"][0]["parts"] = [{"text": hint + parts[0]["text"]}] + parts[1:]
+            data = self._post(body)
+        usage = data.get("usageMetadata", {})
+        log.info("gemini tokens in=%s out=%s", usage.get("promptTokenCount"), usage.get("candidatesTokenCount"))
+        cands = data.get("candidates") or []
+        if not cands:
+            raise ValueError(f"gemini returned no candidates: {data.get('promptFeedback')}")
+        text = "".join(p.get("text", "") for p in cands[0].get("content", {}).get("parts", []))
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            return _extract_json(text)
+
+    def decide(self, ctx: StepContext) -> dict:
+        parts = [{"text": user_prompt(ctx)},
+                 {"inlineData": {"mimeType": "image/png", "data": base64.b64encode(ctx.screenshot_png).decode()}}]
+        return normalize_step(self._call(system_prompt(ctx.persona, ctx.language), parts, STEP_TOOL))
+
+    def summarize(self, persona, goal, language, steps, goal_achieved):
+        out = self._call(system_prompt(persona, language),
+                         [{"text": self._summary_prompt(goal, steps, goal_achieved)}], SUMMARY_TOOL)
+        return {"summary": str(out.get("summary", "")), "uxScore": _clamp_score(out.get("uxScore"))}
 
 
 class MockLLM(LLM):
@@ -321,6 +401,8 @@ class MockLLM(LLM):
 
 
 def make_llm(cfg) -> LLM:
+    if cfg.llm_provider == "gemini":
+        return GeminiLLM(cfg.gemini_model)
     if cfg.llm_provider == "bedrock":
         return BedrockLLM(cfg.bedrock_model_id, cfg.aws_region)
     if cfg.llm_provider == "openai":

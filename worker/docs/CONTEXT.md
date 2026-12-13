@@ -10,7 +10,8 @@ dashboard + demo shop (`/frontend`, `/demo-site`).
 - Develop and test locally first; only test against the team's own demo site.
 - Mandatory safety: ≤ 10 steps, 2–3 s sleep between steps, stop on loops.
 - Fargate: Step Functions Map with `MaxConcurrency: 3`, `TimeoutSeconds: 180` per task → worker budget 150 s.
-- If Bedrock is blocked in the lab: switch `LLM_PROVIDER` to `openai` (any OpenAI-compatible API).
+- **Bedrock is NOT available in the student lab.** LLM = Gemini (free tier) for production/PoC, maybe a small paid
+  budget later. For now the team runs only the **mock** LLM; Claude does the testing.
 
 ## Shared contract
 Job request (`POST /jobs`):
@@ -18,7 +19,7 @@ Job request (`POST /jobs`):
 {"url": "...", "goal": "מצא מוצר מתחת ל-100 ש\"ח והגע למסך התשלום", "viewport": "desktop",
  "personas": ["non_tech_user", "impatient_mobile_shopper", "skeptical_buyer"]}
 ```
-Each persona runs as its own container with env `JOB_ID, URL, GOAL, PERSONA, VIEWPORT` (+ `S3_BUCKET, JOBS_TABLE`).
+Each persona runs as its own container with env `JOB_ID, URL, GOAL, PERSONA, VIEWPORT` (+ `S3_BUCKET, JOBS_TABLE, GEMINI_API_KEY`).
 
 Report `s3://<bucket>/reports/{jobId}/{personaId}/report.json`:
 ```json
