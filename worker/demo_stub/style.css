@@ -1,0 +1,13 @@
+body{font-family:Arial,sans-serif;margin:0;background:#fafafa;color:#222}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px 20px;background:#fff;border-bottom:1px solid #ddd}
+.logo{font-weight:bold;font-size:20px;color:#333;text-decoration:none}.cart-link{font-size:22px;text-decoration:none}
+main{padding:20px;max-width:960px;margin:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:16px}
+.card{background:#fff;border:1px solid #e2e2e2;border-radius:8px;padding:14px}
+.card a{color:#1a4fd6;text-decoration:none;font-weight:bold}
+.btn{background:#1a4fd6;color:#fff;border:0;border-radius:6px;padding:10px 18px;font-size:16px;cursor:pointer}
+.btn-pale{background:#eef0f3;color:#c9ccd1;border:0;padding:8px 14px;font-size:13px;cursor:pointer} /* planted issue 1 */
+details.more{display:inline-block;margin-bottom:12px}
+details.more summary{font-size:12px;color:#999;cursor:pointer}
+footer{text-align:center;padding:30px 0 10px;color:#aaa}.tiny{font-size:9px;color:#bbb}
+input,select{padding:8px;font-size:15px}

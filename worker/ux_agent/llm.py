@@ -1,0 +1,330 @@
+"""LLM layer. One interface, three providers:
+  * bedrock - Amazon Bedrock Converse API with forced tool use (structured JSON)
+  * openai  - any OpenAI-compatible endpoint (fallback if Bedrock is blocked in the Learner Lab)
+  * mock    - deterministic heuristic, no network; runs the whole loop locally for free
+"""
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import os
+import re
+import time
+import urllib.request
+from dataclasses import dataclass, field
+
+from .personas import Persona
+
+log = logging.getLogger(__name__)
+
+SEVERITIES = ["HIGH", "MEDIUM", "LOW"]
+ACTION_TYPES = ["click", "type", "select", "scroll", "back", "done", "give_up"]
+
+STEP_TOOL = {
+    "name": "record_step",
+    "description": "Record what the persona sees and thinks on this screen and the single next action.",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "thought": {"type": "string", "description": "First-person think-aloud of the persona about this screen (1-3 sentences)."},
+            "action": {
+                "type": "object",
+                "properties": {
+                    "type": {"type": "string", "enum": ACTION_TYPES},
+                    "elementId": {"type": ["integer", "null"], "description": "Number of the marked box. Required for click/type/select."},
+                    "value": {"type": "string", "description": "Text to type, option to select, or 'up'/'down' for scroll."},
+                },
+                "required": ["type"],
+            },
+            "frictionSeverity": {"type": "string", "enum": SEVERITIES, "description": "How much friction this screen caused the persona."},
+            "issueDescription": {"type": "string", "description": "The UX problem on this screen, or empty if none."},
+            "recommendation": {"type": "string", "description": "Concrete fix for the problem, or empty if none."},
+            "goalAchieved": {"type": "boolean", "description": "True only when the goal is visibly completed on this screen."},
+        },
+        "required": ["thought", "action", "frictionSeverity", "issueDescription", "recommendation", "goalAchieved"],
+    },
+}
+
+SUMMARY_TOOL = {
+    "name": "record_summary",
+    "description": "Summarize the whole session from the persona's point of view.",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "summary": {"type": "string", "description": "2-3 sentences: main friction points and whether the goal was reached."},
+            "uxScore": {"type": "integer", "minimum": 0, "maximum": 100, "description": "Overall UX score for this persona."},
+        },
+        "required": ["summary", "uxScore"],
+    },
+}
+
+
+@dataclass
+class StepContext:
+    persona: Persona
+    goal: str
+    language: str              # "he" | "en"
+    step_number: int
+    max_steps: int
+    url: str
+    title: str
+    elements: list[dict]
+    screenshot_png: bytes
+    history: list[dict] = field(default_factory=list)  # previous steps (thought/action/result)
+    warning: str | None = None  # e.g. loop warning from the guard
+
+
+# ---------------------------------------------------------------- prompts
+def system_prompt(persona: Persona, language: str) -> str:
+    lang = "Hebrew" if language == "he" else "English"
+    return (
+        f"You are role-playing a real website visitor in a usability test.\n"
+        f"Persona: {persona.id}. {persona.description}\nHow you browse: {persona.behaviour}\n"
+        f"You are especially bothered by: {persona.friction_sensitivity}.\n"
+        f"You see a screenshot where every interactive element has a coloured box with a number. "
+        f"You may only act on numbered elements. Choose exactly ONE action per turn.\n"
+        f"Rules: stay in character; judge the UX honestly from this persona's view; "
+        f"use 'done' only when the goal is visibly completed; use 'give_up' if this persona would realistically quit "
+        f"(roughly after {persona.patience_steps} frustrating steps); do not repeat an action that already failed.\n"
+        f"Write thought, issueDescription and recommendation in {lang}. Always answer by calling the tool."
+    )
+
+
+def _elements_text(elements: list[dict], limit: int = 60) -> str:
+    lines = []
+    for e in elements[:limit]:
+        bits = [f"[{e['id']}]", e["tag"]]
+        if e.get("type"):
+            bits.append(f"type={e['type']}")
+        if e.get("text"):
+            bits.append(f'"{e["text"]}"')
+        if e.get("href"):
+            bits.append(f"href={e['href'][:60]}")
+        lines.append(" ".join(bits))
+    if len(elements) > limit:
+        lines.append(f"... {len(elements) - limit} more")
+    return "\n".join(lines) or "(no interactive elements visible - consider scrolling)"
+
+
+def user_prompt(ctx: StepContext) -> str:
+    hist = "\n".join(
+        f"Step {h['stepNumber']}: {h['action']['type']}"
+        + (f" #{h['action'].get('elementId')}" if h['action'].get('elementId') is not None else "")
+        + (f" '{h['action'].get('value')}'" if h['action'].get('value') else "")
+        + f" -> {h.get('result', '')}. Thought: {h['thought']}"
+        for h in ctx.history[-8:]
+    ) or "(this is the first step)"
+    parts = [
+        f"GOAL: {ctx.goal}",
+        f"Step {ctx.step_number} of max {ctx.max_steps}. Current page: {ctx.title} ({ctx.url})",
+        f"Previous steps:\n{hist}",
+        f"Marked elements on this screenshot:\n{_elements_text(ctx.elements)}",
+    ]
+    if ctx.warning:
+        parts.append(f"WARNING: {ctx.warning}")
+    parts.append("Look at the screenshot and call record_step.")
+    return "\n\n".join(parts)
+
+
+def normalize_step(raw: dict) -> dict:
+    """Make the model output safe to use: fill defaults, clamp enums."""
+    action = raw.get("action") or {}
+    if isinstance(action, str):  # some models flatten it
+        action = {"type": action}
+    a_type = action.get("type") if action.get("type") in ACTION_TYPES else "give_up"
+    eid = action.get("elementId")
+    try:
+        eid = int(eid) if eid is not None and eid != "" else None
+    except (TypeError, ValueError):
+        eid = None
+    sev = str(raw.get("frictionSeverity", "LOW")).upper()
+    return {
+        "thought": str(raw.get("thought", "")).strip(),
+        "action": {"type": a_type, "elementId": eid, "value": str(action.get("value") or "")},
+        "frictionSeverity": sev if sev in SEVERITIES else "LOW",
+        "issueDescription": str(raw.get("issueDescription", "") or ""),
+        "recommendation": str(raw.get("recommendation", "") or ""),
+        "goalAchieved": bool(raw.get("goalAchieved", False)),
+    }
+
+
+def _extract_json(text: str) -> dict:
+    m = re.search(r"\{.*\}", text or "", re.S)
+    if not m:
+        raise ValueError("model returned no JSON")
+    return json.loads(m.group(0))
+
+
+# ---------------------------------------------------------------- providers
+class LLM:
+    name = "base"
+
+    def decide(self, ctx: StepContext) -> dict:
+        raise NotImplementedError
+
+    def summarize(self, persona: Persona, goal: str, language: str, steps: list[dict], goal_achieved: bool) -> dict:
+        raise NotImplementedError
+
+    def _summary_prompt(self, goal, steps, goal_achieved):
+        lines = [f"{s['stepNumber']}. [{s['frictionSeverity']}] {s['thought']} | issue: {s['issueDescription']}" for s in steps]
+        return (f"GOAL: {goal}\nGoal reached: {goal_achieved}\nSteps:\n" + "\n".join(lines) +
+                "\n\nScore 0-100 where 100 = effortless, 0 = impossible. Call record_summary.")
+
+
+class BedrockLLM(LLM):
+    name = "bedrock"
+
+    def __init__(self, model_id: str, region: str):
+        import boto3
+        from botocore.config import Config as BotoConfig
+        self.model_id = model_id
+        self.client = boto3.client("bedrock-runtime", region_name=region,
+                                   config=BotoConfig(retries={"max_attempts": 3, "mode": "adaptive"}, read_timeout=60))
+
+    def _call(self, system: str, content: list, tool: dict) -> dict:
+        tool_config = {
+            "tools": [{"toolSpec": {"name": tool["name"], "description": tool["description"],
+                                    "inputSchema": {"json": tool["schema"]}}}],
+            "toolChoice": {"tool": {"name": tool["name"]}},
+        }
+        kwargs = dict(modelId=self.model_id, system=[{"text": system}],
+                      messages=[{"role": "user", "content": content}],
+                      inferenceConfig={"maxTokens": 1000, "temperature": 0.2}, toolConfig=tool_config)
+        try:
+            resp = self.client.converse(**kwargs)
+        except self.client.exceptions.ValidationException as e:
+            # Some models do not support forcing a specific tool; fall back to "any tool".
+            if "toolChoice" not in str(e) and "tool_choice" not in str(e):
+                raise
+            tool_config["toolChoice"] = {"any": {}}
+            resp = self.client.converse(**kwargs)
+        usage = resp.get("usage", {})
+        log.info("bedrock tokens in=%s out=%s", usage.get("inputTokens"), usage.get("outputTokens"))
+        for block in resp["output"]["message"]["content"]:
+            if "toolUse" in block:
+                return block["toolUse"]["input"]
+        text = " ".join(b.get("text", "") for b in resp["output"]["message"]["content"])
+        return _extract_json(text)
+
+    def decide(self, ctx: StepContext) -> dict:
+        content = [{"text": user_prompt(ctx)},
+                   {"image": {"format": "png", "source": {"bytes": ctx.screenshot_png}}}]
+        return normalize_step(self._call(system_prompt(ctx.persona, ctx.language), content, STEP_TOOL))
+
+    def summarize(self, persona, goal, language, steps, goal_achieved):
+        out = self._call(system_prompt(persona, language),
+                         [{"text": self._summary_prompt(goal, steps, goal_achieved)}], SUMMARY_TOOL)
+        return {"summary": str(out.get("summary", "")), "uxScore": int(out.get("uxScore", 50))}
+
+
+class OpenAICompatLLM(LLM):
+    """Fallback: OpenAI, or any OpenAI-compatible API (Gemini, OpenRouter, Groq...). Key in OPENAI_API_KEY."""
+    name = "openai"
+
+    def __init__(self, base_url: str, model: str):
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.key = os.environ.get("OPENAI_API_KEY")
+        if not self.key:
+            raise RuntimeError("OPENAI_API_KEY is not set")
+
+    def _call(self, system: str, user_content: list, tool: dict) -> dict:
+        body = {
+            "model": self.model, "temperature": 0.2, "max_tokens": 1000,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user_content}],
+            "tools": [{"type": "function", "function": {"name": tool["name"], "description": tool["description"],
+                                                         "parameters": tool["schema"]}}],
+            "tool_choice": {"type": "function", "function": {"name": tool["name"]}},
+        }
+        req = urllib.request.Request(f"{self.base_url}/chat/completions", data=json.dumps(body).encode(),
+                                     headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    data = json.loads(r.read())
+                break
+            except Exception:  # noqa: BLE001
+                if attempt == 2:
+                    raise
+                time.sleep(2 ** attempt)
+        msg = data["choices"][0]["message"]
+        if msg.get("tool_calls"):
+            return json.loads(msg["tool_calls"][0]["function"]["arguments"])
+        return _extract_json(msg.get("content", ""))
+
+    def decide(self, ctx: StepContext) -> dict:
+        img = base64.b64encode(ctx.screenshot_png).decode()
+        content = [{"type": "text", "text": user_prompt(ctx)},
+                   {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{img}"}}]
+        return normalize_step(self._call(system_prompt(ctx.persona, ctx.language), content, STEP_TOOL))
+
+    def summarize(self, persona, goal, language, steps, goal_achieved):
+        out = self._call(system_prompt(persona, language),
+                         [{"type": "text", "text": self._summary_prompt(goal, steps, goal_achieved)}], SUMMARY_TOOL)
+        return {"summary": str(out.get("summary", "")), "uxScore": int(out.get("uxScore", 50))}
+
+
+class MockLLM(LLM):
+    """No network. Walks a shop funnel by keyword matching on element labels, so the whole
+    pipeline (SoM, actions, loop guard, video, report) can be tested for free."""
+    name = "mock"
+    FUNNEL = [  # later stages first: always take the furthest step available
+        ("checkout", ["לתשלום", "מעבר לקופה", "checkout", "pay", "תשלום"], "MEDIUM",
+         "כפתור המעבר לתשלום קשה לזיהוי", "להדגיש את כפתור התשלום בצבע בולט"),
+        ("cart", ["לסל", "עגלה", "סל קניות", "cart"], "LOW", "", ""),
+        ("add", ["הוסף לסל", "הוספה לסל", "add to cart", "buy", "קנה"], "LOW", "", ""),
+        ("product", ["₪", "ש\"ח", "product", "מוצר"], "MEDIUM",
+         "אין סינון מחיר גלוי ברשימת המוצרים", "להציג סרגל סינון מחיר בראש העמוד"),
+    ]
+
+    def __init__(self):
+        self.tried: set[tuple[str, int]] = set()
+        self.added = False  # do not go to cart/checkout before adding something
+
+    def decide(self, ctx: StepContext) -> dict:
+        he = ctx.language == "he"
+        if re.search(r"checkout|תשלום", ctx.url + ctx.title, re.I) and ctx.step_number > 1:
+            return normalize_step({
+                "thought": "הגעתי למסך התשלום, המטרה הושגה." if he else "I reached the checkout page.",
+                "action": {"type": "done"}, "frictionSeverity": "LOW",
+                "issueDescription": "", "recommendation": "", "goalAchieved": True})
+        for stage, words, sev, issue, rec in self.FUNNEL:
+            for e in ctx.elements:
+                label = f"{e.get('text', '')} {e.get('href') or ''}".lower()
+                key = (ctx.url, e["id"])
+                if key in self.tried or not any(w.lower() in label for w in words):
+                    continue
+                if stage in ("cart", "checkout") and not self.added:
+                    continue
+                self.added = self.added or stage == "add"
+                self.tried.add(key)
+                return normalize_step({
+                    "thought": (f"אני מחפש את השלב הבא ({stage}) ולוחץ על '{e['text']}'." if he
+                                else f"Looking for the next step ({stage}); clicking '{e['text']}'."),
+                    "action": {"type": "click", "elementId": e["id"]}, "frictionSeverity": sev,
+                    "issueDescription": issue if he else "", "recommendation": rec if he else "",
+                    "goalAchieved": False})
+        return normalize_step({
+            "thought": "לא מוצא מה ללחוץ, גולל למטה." if he else "Nothing obvious, scrolling down.",
+            "action": {"type": "scroll", "value": "down"}, "frictionSeverity": "HIGH",
+            "issueDescription": "הפעולה הבאה לא גלויה במסך" if he else "Next action not visible",
+            "recommendation": "", "goalAchieved": False})
+
+    def summarize(self, persona, goal, language, steps, goal_achieved):
+        n = len(steps)
+        if language == "he":
+            s = f"הפרסונה {persona.name_he} {'הגיעה' if goal_achieved else 'לא הגיעה'} למטרה אחרי {n} צעדים (מצב mock)."
+        else:
+            s = f"Persona {persona.id} {'reached' if goal_achieved else 'did not reach'} the goal in {n} steps (mock mode)."
+        return {"summary": s, "uxScore": 70 if goal_achieved else 35}
+
+
+def make_llm(cfg) -> LLM:
+    if cfg.llm_provider == "bedrock":
+        return BedrockLLM(cfg.bedrock_model_id, cfg.aws_region)
+    if cfg.llm_provider == "openai":
+        return OpenAICompatLLM(cfg.openai_base_url, cfg.openai_model)
+    if cfg.llm_provider == "mock":
+        return MockLLM()
+    raise ValueError(f"unknown LLM_PROVIDER {cfg.llm_provider}")

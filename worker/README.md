@@ -1,0 +1,52 @@
+# /worker: UX bot engine (Part 1, Worker & AI)
+
+Autonomous agent that opens a site in headless Chromium, marks every clickable element with a number
+(Set-of-Mark), asks a multimodal LLM what a given persona would do next, acts, records video, and writes
+`report.json` in the shared contract format.
+
+## Quick start (local, no AWS needed)
+```bash
+cd worker
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+playwright install chromium ffmpeg        # once (not needed inside the Docker image)
+
+# terminal 1: the local shop stub (4 planted UX issues)
+cd demo_stub && python -m http.server 8000
+# terminal 2: one persona run with the free mock LLM
+python run.py --persona non_tech_user --url http://localhost:8000/index.html
+python run.py --persona impatient_mobile_shopper --viewport mobile --headed   # watch it
+pytest -q                                   # 8 tests incl. full desktop + mobile runs
+```
+Output: `out/reports/{jobId}/{personaId}/` → `step_N.png`, `session.webm`, `report.json`, `debug.json`
+(same keys as in S3, so the cloud upload is a 1:1 copy).
+
+## Real LLM
+```bash
+# Bedrock (paste the Learner Lab "AWS CLI" credentials into ~/.aws/credentials first; they expire every 4h)
+python run.py --llm bedrock --persona skeptical_buyer
+BEDROCK_MODEL_ID=<model id from Bedrock console> python run.py --llm bedrock
+# Fallback if Bedrock is blocked: any OpenAI-compatible API
+OPENAI_API_KEY=... python run.py --llm openai
+```
+
+## Layout
+| file | what |
+|---|---|
+| `run.py` | CLI / container entry point (flags override env vars) |
+| `ux_agent/config.py` | all settings from env vars (`.env.example`) |
+| `ux_agent/browser.py` | Playwright: viewports, video, screenshots, actions, host allow-list |
+| `ux_agent/som.js` | Set-of-Mark: finds clickables, draws numbered boxes, returns id → selector map |
+| `ux_agent/personas.py` | 4 fixed personas |
+| `ux_agent/llm.py` | prompts, tool schemas, Bedrock / OpenAI-compatible / mock providers |
+| `ux_agent/loop_guard.py` | stops on repeats, A-B-A-B oscillation, no progress, 3 errors in a row |
+| `ux_agent/agent.py` | the loop |
+| `ux_agent/report.py` | contract report + uxScore + validator |
+| `ux_agent/storage.py` | local disk; S3 upload + DynamoDB status when `S3_BUCKET` / `JOBS_TABLE` set |
+| `Dockerfile` | week 3 draft (Playwright base image, env-driven) |
+| `docs/` | plan, decisions, progress log, context (project memory) |
+
+## Safety built in (course requirement)
+* Hard cap `MAX_STEPS` ≤ 10 (validated), 2–3 s random sleep between steps, 150 s runtime budget.
+* Loop detection with an early warning to the model, then a hard stop.
+* Navigation limited to the start URL's host (`ALLOWED_HOSTS`); only test the team's own demo site.

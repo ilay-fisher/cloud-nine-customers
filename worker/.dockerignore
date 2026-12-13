@@ -1,0 +1,6 @@
+out/
+tests/
+demo_stub/
+docs/
+__pycache__/
+.env

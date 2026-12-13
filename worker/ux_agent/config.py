@@ -1,0 +1,74 @@
+"""All runtime settings come from environment variables so the same code runs
+locally (CLI flags override env) and inside the Fargate container (env only)."""
+from __future__ import annotations
+
+import os
+import re
+import uuid
+from dataclasses import dataclass, field
+
+
+def _env(name: str, default: str | None = None) -> str | None:
+    v = os.environ.get(name)
+    return v if v not in (None, "") else default
+
+
+def _env_int(name: str, default: int) -> int:
+    return int(_env(name, str(default)))
+
+
+def _env_float(name: str, default: float) -> float:
+    return float(_env(name, str(default)))
+
+
+@dataclass
+class Config:
+    # Job (matches the POST /jobs contract; one container = one persona)
+    job_id: str = field(default_factory=lambda: _env("JOB_ID", f"local-{uuid.uuid4().hex[:8]}"))
+    url: str = field(default_factory=lambda: _env("URL", "http://localhost:8000/index.html"))
+    goal: str = field(default_factory=lambda: _env("GOAL", "מצא מוצר מתחת ל-100 ש\"ח והגע למסך התשלום"))
+    persona: str = field(default_factory=lambda: _env("PERSONA", "non_tech_user"))
+    viewport: str = field(default_factory=lambda: _env("VIEWPORT", "desktop"))  # desktop | mobile
+
+    # Safety (mandatory per course rules)
+    max_steps: int = field(default_factory=lambda: _env_int("MAX_STEPS", 10))          # hard cap 8-10
+    step_delay_min: float = field(default_factory=lambda: _env_float("STEP_DELAY_MIN", 2.0))
+    step_delay_max: float = field(default_factory=lambda: _env_float("STEP_DELAY_MAX", 3.0))
+    max_runtime_s: int = field(default_factory=lambda: _env_int("MAX_RUNTIME_SECONDS", 150))  # Fargate task timeout is 180s
+    loop_repeat_limit: int = field(default_factory=lambda: _env_int("LOOP_REPEAT_LIMIT", 3))
+    allowed_hosts: str = field(default_factory=lambda: _env("ALLOWED_HOSTS", ""))  # comma list; empty = start URL's host only
+
+    # LLM
+    llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "mock"))  # mock | bedrock | openai
+    bedrock_model_id: str = field(default_factory=lambda: _env("BEDROCK_MODEL_ID", "anthropic.claude-3-haiku-20240307-v1:0"))
+    aws_region: str = field(default_factory=lambda: _env("AWS_REGION", _env("AWS_DEFAULT_REGION", "us-east-1")))
+    openai_base_url: str = field(default_factory=lambda: _env("OPENAI_BASE_URL", "https://api.openai.com/v1"))
+    openai_model: str = field(default_factory=lambda: _env("OPENAI_MODEL", "gpt-4o-mini"))
+    language: str = field(default_factory=lambda: _env("REPORT_LANGUAGE", "auto"))  # auto | he | en
+
+    # Output
+    output_dir: str = field(default_factory=lambda: _env("OUTPUT_DIR", "./out"))
+    s3_bucket: str | None = field(default_factory=lambda: _env("S3_BUCKET"))
+    jobs_table: str | None = field(default_factory=lambda: _env("JOBS_TABLE"))
+    headless: bool = field(default_factory=lambda: _env("HEADLESS", "1") != "0")
+    chromium_path: str | None = field(default_factory=lambda: _env("CHROMIUM_EXECUTABLE"))
+
+    @property
+    def report_prefix(self) -> str:
+        return f"reports/{self.job_id}/{self.persona}"
+
+    @property
+    def resolved_language(self) -> str:
+        if self.language in ("he", "en"):
+            return self.language
+        return "he" if re.search(r"[֐-׿]", self.goal or "") else "en"
+
+    def validate(self) -> None:
+        if not 1 <= self.max_steps <= 10:
+            raise ValueError("MAX_STEPS must be between 1 and 10 (course safety cap)")
+        if self.step_delay_min < 0 or self.step_delay_max < self.step_delay_min:
+            raise ValueError("bad STEP_DELAY_MIN/MAX")
+        if self.viewport not in ("desktop", "mobile"):
+            raise ValueError("VIEWPORT must be desktop or mobile")
+        if not re.fullmatch(r"[A-Za-z0-9_\-]+", self.job_id or ""):
+            raise ValueError("JOB_ID may only contain letters, digits, _ and -")

@@ -1,0 +1,10 @@
+<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CloudShop - מוצר</title><link rel="stylesheet" href="style.css"><script src="shop.js"></script></head>
+<body><main id="m"></main>
+<script>
+header();
+const p = PRODUCTS.find(x => x.id == new URLSearchParams(location.search).get('id')) || PRODUCTS[0];
+document.getElementById('m').innerHTML = `<h1>${p.name}</h1><p style="font-size:22px">${p.price} ₪</p>
+  <p>משלוח: יחושב בקופה.</p><button class="btn" id="add">הוסף לסל</button> <span id="msg"></span>`;
+document.getElementById('add').onclick = () => { cart.add(p.id); location.href = 'cart.html'; };
+</script></body></html>

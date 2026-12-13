@@ -1,0 +1,19 @@
+<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CloudShop - מוצרים</title><link rel="stylesheet" href="style.css"><script src="shop.js"></script></head>
+<body><main>
+<h1>כל המוצרים</h1>
+<!-- planted issue 2: the price filter is hidden inside a tiny grey "more options" disclosure -->
+<details class="more"><summary>אפשרויות נוספות</summary>
+  <label>מחיר מקסימלי <select id="maxPrice"><option value="">הכל</option><option value="100">עד 100 ₪</option><option value="200">עד 200 ₪</option></select></label>
+</details>
+<div class="grid" id="grid"></div>
+</main>
+<script>
+header();
+function render(){
+  const max = Number(document.getElementById('maxPrice').value) || Infinity;
+  document.getElementById('grid').innerHTML = PRODUCTS.filter(p => p.price <= max).map(p =>
+    `<div class="card"><a href="product.html?id=${p.id}">${p.name}</a><p>${p.price} ₪</p></div>`).join('');
+}
+document.getElementById('maxPrice').addEventListener('change', render); render();
+</script></body></html>

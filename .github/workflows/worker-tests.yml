@@ -1,0 +1,14 @@
+name: worker tests
+on:
+  push: {paths: ["worker/**", ".github/workflows/worker-tests.yml"]}
+  pull_request: {paths: ["worker/**"]}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/playwright/python:v1.63.0-noble
+    defaults: {run: {working-directory: worker}}
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+        env: {LLM_PROVIDER: mock}

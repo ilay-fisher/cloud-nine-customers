@@ -1,0 +1,39 @@
+# Context: Cloud Nine Customers, Part 1 (Worker & AI)
+
+**Project:** University cloud course, Group T (3 people). Product: give a URL + goal, AI personas browse
+the site in parallel, the dashboard shows a friction report, video and timeline.
+**My part (ilay):** the worker / bot engine in `/worker`. Other parts: cloud infra + API (`/infra-backend`),
+dashboard + demo shop (`/frontend`, `/demo-site`).
+
+## Constraints
+- AWS Academy Learner Lab: **us-east-1 only**, **LabRole only** (no new IAM roles), CLI creds expire every **4 h**.
+- Develop and test locally first; only test against the team's own demo site.
+- Mandatory safety: ≤ 10 steps, 2–3 s sleep between steps, stop on loops.
+- Fargate: Step Functions Map with `MaxConcurrency: 3`, `TimeoutSeconds: 180` per task → worker budget 150 s.
+- If Bedrock is blocked in the lab: switch `LLM_PROVIDER` to `openai` (any OpenAI-compatible API).
+
+## Shared contract
+Job request (`POST /jobs`):
+```json
+{"url": "...", "goal": "מצא מוצר מתחת ל-100 ש\"ח והגע למסך התשלום", "viewport": "desktop",
+ "personas": ["non_tech_user", "impatient_mobile_shopper", "skeptical_buyer"]}
+```
+Each persona runs as its own container with env `JOB_ID, URL, GOAL, PERSONA, VIEWPORT` (+ `S3_BUCKET, JOBS_TABLE`).
+
+Report `s3://<bucket>/reports/{jobId}/{personaId}/report.json`:
+```json
+{"jobId": "job-123", "personaId": "non_tech_user", "status": "COMPLETED", "uxScore": 62,
+ "videoKey": "reports/job-123/non_tech_user/session.webm", "summary": "...",
+ "steps": [{"stepNumber": 1, "screenshotKey": "reports/job-123/non_tech_user/step_1.png",
+            "thought": "...", "action": {"type": "click", "elementId": 7},
+            "frictionSeverity": "MEDIUM", "issueDescription": "...", "recommendation": "..."}]}
+```
+Worker additions (tell the frontend): `status` is `COMPLETED` or `FAILED`; `action.type` is one of
+`click|type|select|scroll|back|done|give_up`; `elementId` is `null` for scroll/back/done/give_up;
+`action.value` appears only for type/select/scroll; `videoKey` is `null` if recording failed.
+`debug.json` (stop reason, scores, timings) sits next to the report and is not part of the contract.
+
+## DynamoDB (to confirm with infra owner)
+Table `JobsTable`, PK `jobId`, SK `metadata` | `personaId`. Worker writes on its persona row:
+`status` RUNNING → COMPLETED/FAILED, `updatedAt`, `uxScore`, `reportKey`.
+The worker currently assumes the sort key attribute is named `SK`: **confirm**.

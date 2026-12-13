@@ -1,0 +1,16 @@
+<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CloudShop - סל קניות</title><link rel="stylesheet" href="style.css"><script src="shop.js"></script></head>
+<body><main id="m"></main>
+<script>
+header();
+const items = cart.get().map(id => PRODUCTS.find(p => p.id === id));
+const total = items.reduce((s, p) => s + p.price, 0);
+document.getElementById('m').innerHTML = `<h1>סל הקניות</h1>
+  ${items.map(p => `<div class="card">${p.name} - ${p.price} ₪</div>`).join('') || '<p>הסל ריק</p>'}
+  <p><b>סה"כ: ${total} ₪</b></p>
+  <!-- planted issue 3: coupon box looks like a search field and has a vague button -->
+  <p><input id="coupon" placeholder="חיפוש..."> <button class="btn" id="apply">אישור</button> <span id="cmsg"></span></p>
+  <p><button class="btn-pale" id="go">מעבר לתשלום</button></p>`;
+document.getElementById('apply').onclick = () => document.getElementById('cmsg').textContent = 'קוד לא תקין';
+document.getElementById('go').onclick = () => location.href = 'checkout.html';
+</script></body></html>
