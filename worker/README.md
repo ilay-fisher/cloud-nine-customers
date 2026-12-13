@@ -28,6 +28,8 @@ export GEMINI_API_KEY=...            # https://aistudio.google.com/apikey
 python run.py --llm gemini --persona skeptical_buyer
 GEMINI_MODEL=<model> python run.py --llm gemini
 OPENAI_API_KEY=... python run.py --llm openai    # any OpenAI-compatible API, if a paid PoC budget appears
+# Claude (or you) as the brain: answer each out/handoff/<job>/<persona>/step_N.prompt.txt with step_N.decision.json
+MAX_RUNTIME_SECONDS=1800 python run.py --llm handoff
 ```
 Free-tier note: requests per minute are limited; the 2–3 s sleep plus retry/backoff on 429 handles one persona,
 3 parallel personas may hit the limit (see `docs/PLAN.md`).
