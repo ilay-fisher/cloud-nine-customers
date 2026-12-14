@@ -1,0 +1,29 @@
+@import "tailwindcss";
+
+body {
+  margin: 0;
+  font-family: "Heebo", "Assistant", "Segoe UI", Arial, sans-serif;
+  background: #f6f8fb;
+  color: #1e293b;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Planted issue: the cart CTA blends into the page background. */
+.btn-pale {
+  background: #eef0f3;
+  color: #c9ccd1;
+  border: 0;
+  border-radius: 6px;
+  padding: 8px 14px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* Planted issue: the returns link is tiny and low-contrast. */
+.policy-link {
+  font-size: 9px;
+  line-height: 12px;
+  color: #bbbbbb;
+  text-decoration: none;
+}
