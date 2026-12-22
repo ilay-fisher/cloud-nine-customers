@@ -1,4 +1,4 @@
-"""LLM layer. One interface, three providers:
+"""LLM layer. One interface, several providers:
   * gemini  - Google Gemini API, structured JSON output (production/PoC; Bedrock is not in the student lab)
   * bedrock - Amazon Bedrock Converse API with forced tool use (kept in case Bedrock becomes available)
   * openai  - any OpenAI-compatible endpoint
@@ -17,6 +17,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from .observation import compact_history, format_elements
 from .personas import Persona
@@ -431,16 +432,28 @@ class MockLLM(LLM):
 
 
 class HandoffLLM(LLM):
-    """Writes step_N.png + step_N.prompt.txt to a folder and waits for step_N.decision.json
-    (same JSON as the record_step tool). The summary works the same way with summary.*.
+    """Writes step_N.prompt.txt (plus the screenshot as step_N.jpg / .png, named after its real
+    format; no image in text mode) to a folder and waits for step_N.decision.json (same JSON as the
+    record_step tool). The summary works the same way with summary.* and summary_step_N.* images.
     Write the decision to a temp name and rename it, so a half-written file is never read."""
     name = "handoff"
+    IMAGE_EXT = {"image/png": ".png", "image/jpeg": ".jpg"}
 
     def __init__(self, directory, timeout_s: float = 600, poll_s: float = 0.5):
-        from pathlib import Path
+        super().__init__()
         self.dir = Path(directory)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.timeout_s, self.poll_s = timeout_s, poll_s
+
+    def _save_image(self, stem: str, data: bytes | None, mime: str) -> Path | None:
+        """Writes the image with a matching extension, removing leftovers of an earlier run."""
+        for ext in self.IMAGE_EXT.values():
+            (self.dir / f"{stem}{ext}").unlink(missing_ok=True)
+        if not data:
+            return None
+        path = self.dir / f"{stem}{self.IMAGE_EXT.get(mime, '.bin')}"
+        path.write_bytes(data)
+        return path
 
     def _ask(self, key: str, prompt: str) -> dict:
         answer = self.dir / f"{key}.decision.json"
@@ -450,21 +463,27 @@ class HandoffLLM(LLM):
         end = time.monotonic() + self.timeout_s
         while time.monotonic() < end:
             if answer.exists():
-                return json.loads(answer.read_text(encoding="utf-8"))
+                out = json.loads(answer.read_text(encoding="utf-8"))
+                self._count(0, 0)  # no tokens to report, but the call happened
+                return out
             time.sleep(self.poll_s)
         raise TimeoutError(f"no decision in {answer} after {self.timeout_s}s")
 
     def decide(self, ctx: StepContext) -> dict:
         key = f"step_{ctx.step_number}"
-        (self.dir / f"{key}.png").write_bytes(ctx.screenshot_png)
+        shot = self._save_image(key, ctx.image, ctx.image_mime)
         prompt = (system_prompt(ctx.persona, ctx.language) + "\n\n" + user_prompt(ctx) +
-                  f"\n\nScreenshot: {self.dir / (key + '.png')}\nAnswer with the record_step JSON in {key}.decision.json")
+                  (f"\n\nScreenshot: {shot}" if shot else "") +
+                  f"\nAnswer with the record_step JSON in {key}.decision.json")
         return normalize_step(self._ask(key, prompt))
 
-    def summarize(self, persona, goal, language, steps, goal_achieved):
-        out = self._ask("summary", self._summary_prompt(goal, steps, goal_achieved) +
-                        "\nAnswer with {\"summary\": ..., \"uxScore\": 0-100} in summary.decision.json")
-        return {"summary": str(out.get("summary", "")), "uxScore": _clamp_score(out.get("uxScore"))}
+    def summarize(self, persona, goal, language, steps, goal_achieved, images=None):
+        prompt = self._summary_prompt(goal, steps, goal_achieved)
+        for n, data, mime in images or []:
+            prompt += f"\nScreenshot of step {n}: {self._save_image(f'summary_step_{n}', data, mime)}"
+        prompt += ('\nAnswer with {"summary": ..., "uxScore": 0-100, "stepCritiques": [...]} '
+                   'in summary.decision.json')
+        return self._summary_out(self._ask("summary", prompt))
 
 
 def make_llm(cfg) -> LLM:
