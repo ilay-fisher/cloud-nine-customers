@@ -13,12 +13,28 @@ def _env(name: str, default: str | None = None) -> str | None:
     return v if v not in (None, "") else default
 
 
+def _env_number(name: str, default, cast):
+    """A value that is not a number is kept as text, so validate() can report it like any other bad
+    setting (with a FAILED status) instead of the process dying while Config is built."""
+    raw = _env(name, str(default))
+    try:
+        return cast(raw)
+    except ValueError:
+        return raw
+
+
 def _env_int(name: str, default: int) -> int:
-    return int(_env(name, str(default)))
+    return _env_number(name, default, int)
 
 
 def _env_float(name: str, default: float) -> float:
-    return float(_env(name, str(default)))
+    return _env_number(name, default, float)
+
+
+NUMERIC = {"max_steps": "MAX_STEPS", "step_delay_min": "STEP_DELAY_MIN", "step_delay_max": "STEP_DELAY_MAX",
+           "max_runtime_s": "MAX_RUNTIME_SECONDS", "loop_repeat_limit": "LOOP_REPEAT_LIMIT",
+           "image_max_width": "IMAGE_MAX_WIDTH", "summary_images": "SUMMARY_IMAGES",
+           "handoff_timeout_s": "HANDOFF_TIMEOUT_SECONDS"}
 
 
 SAFE_ID = r"[A-Za-z0-9_\-]+"
@@ -88,6 +104,9 @@ class Config:
         return "he" if re.search(r"[֐-׿]", self.goal or "") else "en"
 
     def validate(self) -> None:
+        for attr, env_name in NUMERIC.items():
+            if isinstance(getattr(self, attr), str):
+                raise ValueError(f"{env_name} must be a number")
         if not 1 <= self.max_steps <= 10:
             raise ValueError("MAX_STEPS must be between 1 and 10 (course safety cap)")
         if self.step_delay_min < 0 or self.step_delay_max < self.step_delay_min:

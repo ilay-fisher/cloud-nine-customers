@@ -59,10 +59,14 @@ class Storage:
             names[f"#e{i}"] = k
             values[f":e{i}"] = {"N": str(v)} if isinstance(v, (int, float)) else {"S": str(v)}
             sets.append(f"#e{i} = :e{i}")
+        expression = "SET " + ", ".join(sets)
+        if status != "FAILED":  # a new or successful attempt: an earlier error no longer applies
+            names["#err"] = "error"
+            expression += " REMOVE #err"
         try:
             self.ddb.update_item(TableName=self.cfg.jobs_table,
                                  Key={"jobId": {"S": self.cfg.job_id}, "SK": {"S": self.cfg.persona}},
-                                 UpdateExpression="SET " + ", ".join(sets),
+                                 UpdateExpression=expression,
                                  ExpressionAttributeNames=names, ExpressionAttributeValues=values)
         except Exception as e:  # noqa: BLE001 - never fail the run on a status write
             log.warning("DynamoDB status update failed: %s", e)

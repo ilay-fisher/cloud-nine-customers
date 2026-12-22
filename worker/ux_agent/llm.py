@@ -443,6 +443,9 @@ class MockLLM(LLM):
         super().__init__()
         self.tried: set[tuple[str, int]] = set()
         self.added = False  # do not go to cart/checkout before adding something
+        self.scroll = "down"
+        self.last_view = None  # what was on screen at the previous scroll
+        self.searched_cart = False
 
     def decide(self, ctx: StepContext) -> dict:
         he = ctx.language == "he"
@@ -458,6 +461,8 @@ class MockLLM(LLM):
                 is_card = e.get("tag") == "a" and ("₪" in label or "product" in label)
                 if stage == "add" and is_card:
                     continue
+                if stage == "cart" and "cart" in ctx.url:  # the link to the page we are on
+                    continue
                 if key in self.tried or not any(self._has_word(w, label) for w in words):
                     continue
                 if stage in ("cart", "checkout") and not self.added:
@@ -470,11 +475,25 @@ class MockLLM(LLM):
                     "action": {"type": "click", "elementId": e["id"]}, "frictionSeverity": sev,
                     "issueDescription": issue if he else "", "recommendation": rec if he else "",
                     "goalAchieved": False})
+        direction = self._scroll_direction(ctx)
+        down = direction == "down"
         return normalize_step({
-            "thought": "לא מוצא מה ללחוץ, גולל למטה." if he else "Nothing obvious, scrolling down.",
-            "action": {"type": "scroll", "value": "down"}, "frictionSeverity": "HIGH",
+            "thought": (f"לא מוצא מה ללחוץ, גולל {'למטה' if down else 'למעלה'}." if he
+                        else f"Nothing obvious, scrolling {direction}."),
+            "action": {"type": "scroll", "value": direction}, "frictionSeverity": "HIGH",
             "issueDescription": "הפעולה הבאה לא גלויה במסך" if he else "Next action not visible",
             "recommendation": "", "goalAchieved": False})
+
+    def _scroll_direction(self, ctx: StepContext) -> str:
+        """Down by default; turns around when the last scroll changed nothing. A single-page app can
+        open the cart already scrolled past the checkout button, so there the search starts upwards."""
+        view = (ctx.url, [(e.get("text"), e.get("bbox")) for e in ctx.elements])
+        if "cart" in ctx.url and self.added and not self.searched_cart:
+            self.scroll, self.searched_cart = "up", True
+        elif view == self.last_view:
+            self.scroll = "up" if self.scroll == "down" else "down"
+        self.last_view = view
+        return self.scroll
 
     def summarize(self, persona, goal, language, steps, goal_achieved, images=None):
         n = len(steps)

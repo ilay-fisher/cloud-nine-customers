@@ -27,8 +27,9 @@ log = logging.getLogger(__name__)
 #               step starts after 120 s (125 - MIN_CALL_S).
 #   .. 150 s    summary. Its requests and retries end by 150 s; skipped if less than MIN_CALL_S is left.
 #   150 .. 180  close the browser (video), write and upload the report, final status: 30 s.
-# Worst case: a decision arrives at 125 s and its action is slow (read href 10 s + click 5 s + settle 3 s
-# + go back 10 s + sleep 3 s), ending at 156 s. The summary is then skipped and 24 s remain.
+# Worst case: a decision arrives at 125 s and its action is slow and leaves the site (read href 10 s +
+# click 5 s + settle 3 s + go back 10 s + settle 3 s + sleep 3 s), ending at 159 s. The summary is then
+# skipped and 21 s remain. "Settle" is browser.SETTLE_CAP_MS.
 # Not bounded here: video flush and upload time, and container start-up.
 SUMMARY_RESERVE_S = 25
 
@@ -69,7 +70,7 @@ def _publish(cfg: Config, storage: Storage, report: dict, debug: dict, error: st
         _write_json(storage, f"{prefix}/debug.json", debug)
         storage.set_status("FAILED", error=reason)  # no reportKey: it is not there
         return report
-    extra = {"error": error or "run failed, see debug.json"}  # one line if report["status"] == "FAILED" else {}
+    extra = {"error": error or "run failed, see debug.json"} if report["status"] == "FAILED" else {}
     storage.set_status(report["status"], uxScore=report["uxScore"], reportKey=f"{prefix}/report.json", **extra)
     return report
 

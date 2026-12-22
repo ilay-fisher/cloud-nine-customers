@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import shutil
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -17,6 +18,23 @@ SOM_JS = (Path(__file__).parent / "som.js").read_text(encoding="utf-8")
 
 DESKTOP = {"viewport": {"width": 1280, "height": 800}}
 MOBILE_DEVICE = "iPhone 13"  # 390x844, is_mobile, has_touch, mobile UA
+
+SETTLE_CAP_MS = 3_000   # whole wait after goto / an action, also for pages that never stop changing
+NETWORK_IDLE_MS = 2_000  # part of the cap; leaves at least 1 s for the DOM wait
+DOM_QUIET_MS = 300
+# Resolves once two frames were painted and nothing in the DOM changed for `quiet` ms, or after `cap` ms.
+# Needed for single-page apps: "networkidle" fired long ago and a new view renders after the click.
+WAIT_FOR_QUIET_DOM = """({quiet, cap}) => new Promise(resolve => {
+  let last = performance.now(), frames = 0;
+  const observer = new MutationObserver(() => { last = performance.now(); });
+  observer.observe(document, {subtree: true, childList: true, attributes: true, characterData: true});
+  const done = () => { observer.disconnect(); resolve(); };
+  setTimeout(done, cap);
+  const frame = () => {
+    if (++frames >= 2 && performance.now() - last >= quiet) done(); else requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+})"""
 
 
 class BrowserSession:
@@ -84,10 +102,19 @@ class BrowserSession:
         self._settle()
 
     def _settle(self) -> None:
+        """Waits for the network and then for the DOM to stop changing, at most SETTLE_CAP_MS."""
+        deadline = time.monotonic() + SETTLE_CAP_MS / 1000
         try:
-            self.page.wait_for_load_state("networkidle", timeout=3_000)
+            self.page.wait_for_load_state("networkidle", timeout=NETWORK_IDLE_MS)
         except Exception:  # noqa: BLE001 - some sites never go idle
             pass
+        while (left := (deadline - time.monotonic()) * 1000) > 0:
+            try:
+                self.page.evaluate(WAIT_FOR_QUIET_DOM, {"quiet": DOM_QUIET_MS, "cap": left})
+                return
+            except Exception as e:  # noqa: BLE001 - a full page load replaced the document
+                log.debug("settle interrupted: %s", e)
+                self.page.wait_for_timeout(50)
 
     @property
     def url(self) -> str:
@@ -155,6 +182,7 @@ class BrowserSession:
         self._settle()
         if not self._host_allowed(self.url):
             self.page.go_back(wait_until="domcontentloaded")
+            self._settle()
             raise ActionError(f"left the allowed site ({self.url}); went back")
         return f"{kind} ok" + (f" -> {self.url}" if self.url != before else "")
 
