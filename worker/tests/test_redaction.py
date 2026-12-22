@@ -2,11 +2,13 @@
 reach any log or file. Local dead endpoint and dummy values only."""
 import logging
 import sys
+import urllib.parse
 
 import boto3
 import pytest
 
 import run as cli
+from ux_agent.redact import redact
 
 TOKEN = "dummyTok-Qa9Ws8Ed7Rf6Tg5Yh4Uj3Ik2Ol1"
 
@@ -52,3 +54,11 @@ def test_an_uncaught_error_is_logged_redacted(cli_env, monkeypatch, caplog, caps
     monkeypatch.setattr(cli, "run", boom)
     assert cli.main() == 1
     assert "ValueError" in caplog.text and not _leaks(caplog.text + capsys.readouterr().err)
+
+
+@pytest.mark.parametrize("form", [urllib.parse.quote, lambda v: urllib.parse.quote(v, safe=""),
+                                  urllib.parse.quote_plus], ids=["quote", "quote_all", "quote_plus"])
+def test_url_escaped_forms_of_a_token_are_redacted(monkeypatch, form):
+    token = "dummy/Tok+Qa9Ws8/Ed7Rf6+Tg5Yh4\n"
+    monkeypatch.setenv("AWS_SESSION_TOKEN", token)
+    assert redact(f"bad request ?t={form(token)}&x=1") == "bad request ?t=***&x=1"

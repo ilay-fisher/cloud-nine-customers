@@ -14,7 +14,7 @@ def redact(text: str) -> str:
         if value and len(value) > 7 and name.endswith(("_API_KEY", "_TOKEN", "_SECRET_ACCESS_KEY")):
             for v in (value, value.strip()):  # as set, as sent, and as error messages may escape it
                 forms |= {v, repr(v)[1:-1], repr(v.encode("utf-8", "replace"))[2:-1],
-                          quote(v, safe=""), quote_plus(v)}
+                          quote(v), quote(v, safe=""), quote_plus(v)}
     for form in sorted(forms, key=len, reverse=True):
         if len(form) > 7:
             text = text.replace(form, "***")
