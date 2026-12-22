@@ -1,0 +1,216 @@
+"""Failure paths: upload errors, setup errors and the hard runtime deadline. Moto and fake clocks only."""
+import io
+import json
+import sys
+import urllib.error
+
+import boto3
+import pytest
+from conftest import BUCKET, TABLE
+
+import run as cli
+from ux_agent import agent as agent_mod
+from ux_agent import llm as llm_mod
+from ux_agent.agent import run
+from ux_agent.config import Config
+from ux_agent.report import validate_report
+
+
+def _keys(s3):
+    return sorted(o["Key"] for o in s3.list_objects_v2(Bucket=BUCKET).get("Contents", []))
+
+
+def _row(ddb, job, persona):
+    return ddb.get_item(TableName=TABLE, Key={"jobId": {"S": job}, "SK": {"S": persona}}).get("Item")
+
+
+def _wrap_uploads(monkeypatch, fail_suffix=None):
+    """Records upload order; optionally makes one file fail."""
+    order, real = [], boto3.client
+
+    def client(service, **kw):
+        c = real(service, **kw)
+        if service == "s3":
+            upload = c.upload_file
+
+            def upload_file(path, bucket, key, **k):
+                order.append(key)
+                if fail_suffix and key.endswith(fail_suffix):
+                    raise RuntimeError("AccessDenied for /secret/local/path")
+                return upload(path, bucket, key, **k)
+
+            c.upload_file = upload_file
+        return c
+
+    monkeypatch.setattr(boto3, "client", client)
+    return order
+
+
+# ---------- E1: upload errors ----------
+def test_report_json_is_uploaded_last(aws, stub_url, monkeypatch):
+    order = _wrap_uploads(monkeypatch)
+    run(Config(job_id="job-o", url=stub_url, persona="non_tech_user", max_steps=2))
+    assert len(order) > 2 and order[-1].endswith("/report.json")
+
+
+@pytest.mark.parametrize("broken", ["step_1.png", "report.json"])
+def test_upload_error_marks_the_run_failed(aws, stub_url, monkeypatch, broken):
+    s3, ddb = aws
+    _wrap_uploads(monkeypatch, fail_suffix=broken)
+    monkeypatch.setattr(sys, "argv", ["run.py", "--job-id", "job-u", "--url", stub_url,
+                                      "--persona", "non_tech_user", "--max-steps", "2"])
+    for k in ("JOB_ID", "URL", "PERSONA", "MAX_STEPS"):  # main() writes these; restore afterwards
+        monkeypatch.setenv(k, "")
+    assert cli.main() == 1
+    assert "reports/job-u/non_tech_user/report.json" not in _keys(s3)
+    row = _row(ddb, "job-u", "non_tech_user")
+    assert row["status"] == {"S": "FAILED"} and "reportKey" not in row
+    assert row["error"]["S"] == "upload failed: RuntimeError"  # short, no message that could carry secrets
+
+
+# ---------- E2: setup errors ----------
+def _assert_failed(env, aws, job, persona, report):
+    s3, ddb = aws
+    assert report["status"] == "FAILED" and report["uxScore"] == 0 and validate_report(report) == []
+    prefix = f"reports/{job}/{persona}"
+    assert json.loads((env / prefix / "report.json").read_text())["status"] == "FAILED"
+    assert f"{prefix}/report.json" in _keys(s3)
+    row = _row(ddb, job, persona)
+    assert row["status"] == {"S": "FAILED"} and row["error"]["S"]
+    return row["error"]["S"]
+
+
+@pytest.mark.parametrize("setting,value,expected", [
+    ("LLM_PROVIDER", "gemini", "GEMINI_API_KEY"),
+    ("VIEWPORT", "tablet", "VIEWPORT"),
+    ("PERSONA", "nobody", "persona"),
+    ("MAX_STEPS", "99", "MAX_STEPS"),
+])
+def test_setup_error_writes_failed_report_and_status(env, aws, stub_url, monkeypatch, setting, value, expected):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("PERSONA", "non_tech_user")
+    monkeypatch.setenv(setting, value)
+    cfg = Config(job_id="job-s", url=stub_url)
+    report = run(cfg)
+    assert expected in _assert_failed(env, aws, "job-s", cfg.persona, report)
+
+
+def test_browser_start_error_writes_failed_report_and_status(env, aws, stub_url, monkeypatch):
+    monkeypatch.setenv("CHROMIUM_EXECUTABLE", "/nonexistent/chromium")
+    report = run(Config(job_id="job-b", url=stub_url, persona="non_tech_user"))
+    s3, ddb = aws
+    assert report["status"] == "FAILED" and "reports/job-b/non_tech_user/report.json" in _keys(s3)
+    assert _row(ddb, "job-b", "non_tech_user")["status"] == {"S": "FAILED"}
+
+
+def test_unusable_job_id_writes_nothing(env, aws, stub_url):
+    s3, ddb = aws
+    with pytest.raises(ValueError, match="JOB_ID"):
+        run(Config(job_id="../x", url=stub_url, persona="non_tech_user"))
+    assert _keys(s3) == [] and ddb.scan(TableName=TABLE)["Items"] == []
+
+
+# ---------- E3: deadline ----------
+TASK_TIMEOUT_S = 180
+
+
+class Clock:
+    """Stands in for the time module inside agent.py and llm.py."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def monotonic(self):
+        return self.now
+
+    def time(self):
+        return self.now
+
+    def sleep(self, s):
+        self.now += s
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    c = Clock()
+    monkeypatch.setattr(agent_mod, "time", c)
+    monkeypatch.setattr(llm_mod, "time", c)
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("STEP_DELAY_MIN", "3")
+    monkeypatch.setenv("STEP_DELAY_MAX", "3")
+    return c
+
+
+def _ok(payload):
+    return io.BytesIO(json.dumps({"candidates": [{"content": {"parts": [{"text": json.dumps(payload)}]}}]}).encode())
+
+
+SCROLL = {"thought": "t", "action": {"type": "scroll", "value": "down"}, "frictionSeverity": "LOW",
+          "issueDescription": "", "recommendation": "", "goalAchieved": False}
+
+
+def _fake_gemini(monkeypatch, clock, script):
+    """script(n) -> (seconds the server takes, "ok" | "429"). Honours the request timeout."""
+    calls = []
+
+    def urlopen(req, timeout=None):
+        calls.append((clock.now, timeout))
+        took, outcome = script(len(calls))
+        if took > timeout:
+            clock.now += timeout
+            raise TimeoutError("timed out")
+        clock.now += took
+        if outcome == "429":
+            raise urllib.error.HTTPError("u", 429, "rate", {}, io.BytesIO(b"{}"))
+        return _ok(SCROLL if b"record_step" in req.data else {"summary": "s", "uxScore": 50})
+
+    monkeypatch.setattr(llm_mod.urllib.request, "urlopen", urlopen)
+    return calls
+
+
+@pytest.mark.parametrize("script", [
+    lambda n: (1000, "ok"),                              # server hangs on every request
+    lambda n: (50, "429"),                               # slow rate limiting: retries + backoff
+    lambda n: (1, "ok") if n < 3 else (1000, "ok"),      # two good steps, then it hangs
+    lambda n: (55, "ok"),                                # every call slow but successful
+])
+def test_llm_never_runs_past_the_runtime_budget(env, stub_url, monkeypatch, clock, script):
+    calls = _fake_gemini(monkeypatch, clock, script)
+    start = clock.now
+    cfg = Config(job_id="job-d", url=stub_url, persona="non_tech_user")
+    report = run(cfg)
+    assert cfg.max_runtime_s == 150
+    assert all(t > 0 and at + t <= start + cfg.max_runtime_s + 0.01 for at, t in calls), calls
+    assert clock.now - start <= cfg.max_runtime_s < TASK_TIMEOUT_S
+    assert validate_report(report) == [] and (env / cfg.report_prefix / "report.json").exists()
+
+
+def test_summary_is_skipped_when_no_time_is_left(env, stub_url, monkeypatch, clock):
+    calls = _fake_gemini(monkeypatch, clock, lambda n: (20, "ok"))
+    real = agent_mod.BrowserSession.perform
+
+    def slow_perform(self, action):
+        clock.now += 55  # a site that eats the whole budget, including the summary reserve
+        return real(self, action)
+
+    monkeypatch.setattr(agent_mod.BrowserSession, "perform", slow_perform)
+    cfg = Config(job_id="job-k", url=stub_url, persona="non_tech_user")
+    report = run(cfg)
+    assert len(calls) == len(report["steps"])  # no summary request
+    assert report["status"] == "COMPLETED" and report["summary"]
+    debug = json.loads((env / cfg.report_prefix / "debug.json").read_text())
+    assert debug["llmScore"] is None and "runtime budget" in debug["stopReason"]
+
+
+def test_handoff_wait_is_capped_by_the_deadline_but_not_by_the_default_budget(tmp_path, monkeypatch):
+    """With a raised MAX_RUNTIME_SECONDS the full HANDOFF_TIMEOUT applies; near the deadline it shrinks."""
+    c = Clock()
+    monkeypatch.setattr(llm_mod, "time", c)
+    llm = llm_mod.HandoffLLM(tmp_path / "h", timeout_s=600, poll_s=1)
+    llm.deadline = c.now + 1775
+    with pytest.raises(TimeoutError, match="600"):
+        llm._ask("step_1", "p")
+    llm.deadline = c.now + 30
+    with pytest.raises(TimeoutError, match="30"):
+        llm._ask("step_2", "p")
