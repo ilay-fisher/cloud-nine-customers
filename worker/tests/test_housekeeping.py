@@ -30,3 +30,8 @@ def test_local_virtualenv_is_ignored():
 def test_claude_sdk_is_pinned_to_the_tested_version():
     lines = (ROOT / "requirements.txt").read_text().split("\n")
     assert any(re.match(r"anthropic==2\.25\.0\b", ln) for ln in lines)
+
+
+def test_env_file_does_not_break_the_docker_image():
+    """docker --env-file overrides the image: ./out is not writable for pwuser in /app."""
+    assert not any(ln.startswith("OUTPUT_DIR=") for ln in ENV_LINES)

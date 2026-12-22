@@ -308,3 +308,57 @@ def test_non_numeric_setting_fails_like_other_bad_settings(env, aws, stub_url, m
     monkeypatch.setenv(name, "abc")
     report = run(Config(job_id="job-n", url=stub_url, persona="non_tech_user"))
     assert name in _assert_failed(env, aws, "job-n", "non_tech_user", report)
+
+
+# ---------- publishing must not leave the row RUNNING ----------
+SURROGATE = "hi \ud83d"
+
+
+def test_lone_surrogate_in_model_text_is_cleaned(env, aws, stub_url, monkeypatch):
+    s3, ddb = aws
+    monkeypatch.setattr(llm_mod.MockLLM, "decide", lambda self, ctx: llm_mod.normalize_step(
+        {"thought": SURROGATE, "action": {"type": "type", "elementId": 1, "value": SURROGATE},
+         "issueDescription": SURROGATE, "recommendation": SURROGATE, "goalAchieved": True}))
+    monkeypatch.setattr(llm_mod.MockLLM, "summarize", lambda self, *a, **k: self._summary_out(
+        {"summary": SURROGATE, "uxScore": 50, "stepCritiques": [
+            {"stepNumber": 1, "frictionSeverity": "HIGH", "issueDescription": SURROGATE,
+             "recommendation": SURROGATE}]}))
+    report = run(Config(job_id="job-sur", url=stub_url, persona="non_tech_user"))
+    assert report["status"] == "COMPLETED" and report["summary"] == "hi ?"
+    assert report["steps"][0]["issueDescription"] == "hi ?"
+    assert _row(ddb, "job-sur", "non_tech_user")["status"] == {"S": "COMPLETED"}
+
+
+@pytest.mark.parametrize("broken", ["_write_json", "build_report", "merge_critiques"])
+def test_unexpected_error_while_publishing_still_ends_failed(env, aws, stub_url, monkeypatch, broken):
+    _, ddb = aws
+    real = getattr(agent_mod, broken)
+
+    def boom(*a, **k):
+        if broken == "build_report" and a[2] == "FAILED":
+            return real(*a, **k)
+        raise TypeError("unexpected")
+
+    monkeypatch.setattr(agent_mod, broken, boom)
+    report = run(Config(job_id="job-p", url=stub_url, persona="non_tech_user", max_steps=2))
+    assert report["status"] == "FAILED"
+    row = _row(ddb, "job-p", "non_tech_user")
+    assert row["status"] == {"S": "FAILED"} and "TypeError" in row["error"]["S"]
+
+
+def test_unwritable_output_dir_ends_failed(aws, tmp_path, stub_url, monkeypatch):
+    _, ddb = aws
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o500)
+    monkeypatch.setenv("OUTPUT_DIR", str(locked / "out"))
+    monkeypatch.setattr(sys, "argv", ["run.py"])
+    monkeypatch.setenv("JOB_ID", "job-w")
+    monkeypatch.setenv("PERSONA", "non_tech_user")
+    monkeypatch.setenv("URL", stub_url)
+    try:
+        assert cli.main() == 1
+    finally:
+        locked.chmod(0o700)
+    row = _row(ddb, "job-w", "non_tech_user")
+    assert row["status"] == {"S": "FAILED"} and "PermissionError" in row["error"]["S"]
