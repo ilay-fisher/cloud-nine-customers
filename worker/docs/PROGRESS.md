@@ -44,3 +44,9 @@
 - New `anthropic` provider; Gemini defaults updated.
 - Fixed: lost prices, false low-contrast hints (oklab/oklch), label choice, review findings, mock finishing with an empty cart.
 - **Not verified:** any real LLM or AWS call, Docker build, CI on GitHub.
+
+## 2026-12-22: single-page apps and follow-ups
+- Screenshots wait for a quiet DOM after `goto` and every action, so client-side navigation is captured.
+- Mock on the built `demo-site`: desktop reaches checkout with one product in 4 steps (uxScore 77), mobile in 6 (59).
+- Non-numeric settings end as `FAILED`; a new or successful attempt removes the old `error`.
+- Fixed: successful runs were writing an `error` attribute. `anthropic` pinned to 2.25.0.

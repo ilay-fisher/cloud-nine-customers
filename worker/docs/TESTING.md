@@ -24,6 +24,7 @@ pytest -q tests/test_gemini.py # one file
 | `test_price.py` | prices survive label truncation (demo-site card markup) |
 | `test_som_hints.py` | contrast, size and off-screen hints |
 | `test_review_fixes.py` | bad critiques, text-mode prompt, history, thinking tokens |
+| `test_settle.py` | screenshots after client-side navigation, the 3 s settle cap |
 | `test_mock_funnel.py` | the mock shopper adds a product before checkout |
 | `test_housekeeping.py` | `.env.example` complete and docker-safe |
 | `test_e2e_mock.py` | full run on `demo_stub/` with the mock LLM, desktop + mobile: SoM, actions, video, report |
@@ -33,7 +34,7 @@ pytest -q tests/test_gemini.py # one file
   outside the `<a>`, so no price reaches the prompt there.
 * Contrast hints are skipped over images and gradients. Placeholder text, `::before`/`::after` content and
   images positioned behind text are not judged.
-* On `demo-site` mobile the mock shopper adds a product but does not reach checkout: a screenshot can be taken
-  before the single-page app has re-rendered, and the mock only scrolls down.
+* After an action the worker waits for 300 ms without DOM changes (3 s cap). A view that renders later than
+  that after a silent pause, for example after a slow fetch, can still be captured too early.
 
 Real-LLM tests are never run in CI (no keys, no spend). CI: `.github/workflows/worker-tests.yml`.

@@ -37,5 +37,5 @@ Worker additions (tell the frontend): `status` is `COMPLETED` or `FAILED`; `acti
 ## DynamoDB (to confirm with infra owner)
 Table `JobsTable`, PK `jobId`, SK `metadata` | `personaId`. Worker writes on its persona row:
 `status` RUNNING → COMPLETED/FAILED, `updatedAt` (N), `uxScore` (N), `reportKey` (S), and on FAILED `error` (S, one line).
-After an upload failure there is no `reportKey`.
+After an upload failure there is no `reportKey`. A new run of the same row removes `error`.
 The worker currently assumes the sort key attribute is named `SK`: **confirm**.
