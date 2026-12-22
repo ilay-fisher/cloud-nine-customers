@@ -78,7 +78,6 @@
     return [...new Set(text.match(PRICE) || [])].slice(0, 2);
   };
 
-  // UX hints the model cannot reliably see in a small JPEG.
   // Computed colours may be rgb(), oklab(), oklch(), color(srgb ...), so let the canvas convert
   // them: paint one pixel and read it back.
   const canvas = document.createElement('canvas');
@@ -99,30 +98,58 @@
   const over = ([r, g2, b, a], under) => [r, g2, b].map((v, i) => v * a + under[i] * (1 - a));
   const lum = ([r, g, b]) => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
     return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
-  // Background actually behind an element: its own and its ancestors' colours, composited.
+  const opacityOf = (el) => { let o = 1;
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) o *= parseFloat(getComputedStyle(n).opacity);
+    return o; };
+  const faded = ([r, g2, b, a], el) => [r, g2, b, a * opacityOf(el)];
+  // Colour actually behind an element (its own and its ancestors' backgrounds, composited), or
+  // null when an image or gradient is there and the colour cannot be known.
   const bgOf = (el) => {
     const layers = [];
     for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
-      const c = rgba(getComputedStyle(n).backgroundColor);
+      const st = getComputedStyle(n);
+      if (st.backgroundImage !== 'none') return null;
+      const c = faded(rgba(st.backgroundColor), n);
       if (c[3] > 0) layers.push(c);
       if (c[3] >= 0.99) break;
     }
     return layers.reduceRight((under, c) => over(c, under), [255, 255, 255]);
   };
   const NO_TEXT_INPUTS = ['checkbox', 'radio', 'range', 'color', 'image'];
-  const ownText = (el) => (el.tagName === 'INPUT'
-    ? (NO_TEXT_INPUTS.includes(el.type) ? '' : el.value)
-    : el.innerText || el.value || '').trim();
-  const hintsFor = (el, r) => {
-    const st = getComputedStyle(el), h = [];
+  // The elements that really draw this element's text: often child spans, not the element itself.
+  const textElements = (el) => {
+    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')
+      return !NO_TEXT_INPUTS.includes(el.type) && el.value ? [el] : [];
+    const found = new Set(), range = document.createRange();
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode, p = node.parentElement;
+      if (!node.nodeValue.trim()) continue;
+      const decorative = p.closest('[aria-hidden=true]');
+      if (decorative && decorative !== el && el.contains(decorative)) continue;
+      range.selectNodeContents(node);
+      const box = range.getBoundingClientRect(), own = p.getBoundingClientRect();
+      if (box.width < 2 || box.height < 2) continue;                      // display:none
+      if (p !== el && (own.width <= 1 || own.height <= 1)) continue;      // screen-reader-only text
+      if (getComputedStyle(p).visibility === 'hidden' || opacityOf(p) < 0.05) continue;
+      found.add(p);
+    }
+    return [...found];
+  };
+  const paleText = (el) => {
     const under = bgOf(el);
-    const fg = lum(over(rgba(st.color), under)), bg = lum(under);
-    const ratio = (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
-    const hasText = ownText(el).length > 0;
-    if (hasText && ratio < 3) h.push('low-contrast');
-    if (hasText && parseFloat(st.fontSize) < 12) h.push('tiny-text');
+    if (!under) return false;
+    const fg = lum(over(faded(rgba(getComputedStyle(el).color), el), under)), bg = lum(under);
+    return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05) < 3;
+  };
+
+  // UX hints the model cannot reliably see in a small JPEG.
+  const hintsFor = (el, r) => {
+    const h = [], texts = textElements(el);
+    if (texts.some(paleText)) h.push('low-contrast');
+    if (texts.some(t => parseFloat(getComputedStyle(t).fontSize) < 12)) h.push('tiny-text');
     if (r.width < 24 || r.height < 24) h.push('small-target');
-    if (r.bottom > vh || r.top < 0) h.push('partly-offscreen');
+    if (r.bottom > vh || r.top < 0 || r.left < -1 || r.right > vw + 1) h.push('partly-offscreen');
     return h;
   };
 

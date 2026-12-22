@@ -85,11 +85,16 @@ def validate_report(r: dict) -> list[str]:
 def merge_critiques(steps: list[dict], critiques: list[dict]) -> None:
     """Apply the summary model's corrections to contract steps, in place. Unknown steps / bad values are ignored."""
     by_n = {s["stepNumber"]: s for s in steps}
-    for c in critiques or []:
-        s = by_n.get(c.get("stepNumber"))
-        if not s or c.get("frictionSeverity") not in SEVERITY_PENALTY:
+    for c in critiques if isinstance(critiques, list) else []:
+        if not isinstance(c, dict):
             continue
-        s["frictionSeverity"] = c["frictionSeverity"]
+        n, severity = c.get("stepNumber"), c.get("frictionSeverity")
+        if not (isinstance(n, int) and isinstance(severity, str)):  # model output: may be any JSON
+            continue
+        s = by_n.get(n)
+        if not s or severity not in SEVERITY_PENALTY:
+            continue
+        s["frictionSeverity"] = severity
         for k in ("issueDescription", "recommendation"):
-            if isinstance(c.get(k), str):
+            if isinstance(c.get(k), str) and c[k].strip():
                 s[k] = c[k]

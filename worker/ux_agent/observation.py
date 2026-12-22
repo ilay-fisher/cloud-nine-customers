@@ -47,7 +47,11 @@ def format_elements(elements: list[dict], max_elements: int = 60, max_text: int 
 
 def _act(h: dict) -> str:
     a = h["action"]
-    s = a["type"] + (f" #{a['elementId']}" if a.get("elementId") is not None else "")
+    s = a["type"]
+    if h.get("label"):  # #numbers are reassigned on every screenshot, the label stays meaningful
+        s += f' "{_short(h["label"], 20)}"'
+    elif a.get("elementId") is not None:
+        s += f" #{a['elementId']}"
     return s + (f" '{_short(a['value'], 20)}'" if a.get("value") else "")
 
 
@@ -57,7 +61,8 @@ def compact_history(history: list[dict], keep_last: int = 4, max_thought: int = 
     old, recent = history[:-keep_last] if len(history) > keep_last else [], history[-keep_last:]
     lines = []
     if old:
-        lines.append(f"Steps {old[0]['stepNumber']}-{old[-1]['stepNumber']}: " + "; ".join(_act(h) for h in old))
+        lines.append(f"Steps {old[0]['stepNumber']}-{old[-1]['stepNumber']}: " + "; ".join(
+            _act(h) + (" FAILED" if str(h.get("result", "")).startswith("failed") else "") for h in old))
     for h in recent:
         result = _short(str(h.get("result", "")), 60)
         lines.append(f"Step {h['stepNumber']}: {_act(h)} -> {result}. Thought: {_short(h.get('thought', ''), max_thought)}")

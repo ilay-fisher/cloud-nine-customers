@@ -100,12 +100,13 @@ class AnthropicLLM(LLM):
     def decide(self, ctx: StepContext) -> dict:
         content = [self._image(ctx.image, ctx.image_mime)] if ctx.image else []
         content.append({"type": "text", "text": user_prompt(ctx)})
-        return normalize_step(self._call(system_prompt(ctx.persona, ctx.language), content, STEP_TOOL, self.model))
+        system = system_prompt(ctx.persona, ctx.language, bool(ctx.image))
+        return normalize_step(self._call(system, content, STEP_TOOL, self.model))
 
     def summarize(self, persona, goal, language, steps, goal_achieved, images=None):
         content = []
         for n, data, mime in images or []:
             content += [{"type": "text", "text": f"Screenshot of step {n}:"}, self._image(data, mime)]
         content.append({"type": "text", "text": self._summary_prompt(goal, steps, goal_achieved)})
-        return self._summary_out(
-            self._call(system_prompt(persona, language), content, SUMMARY_TOOL, self.summary_model))
+        system = system_prompt(persona, language, bool(images))
+        return self._summary_out(self._call(system, content, SUMMARY_TOOL, self.summary_model))

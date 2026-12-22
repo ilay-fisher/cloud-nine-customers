@@ -145,6 +145,7 @@ def run(cfg: Config) -> dict:
                 break
 
             d.update(stepNumber=n, url=session.url, state=state)
+            d["label"] = next((e.get("text") for e in elements if e["id"] == d["action"].get("elementId")), None)
             action = d["action"]
             log.info("step %d: %s #%s [%s] %s", n, action["type"], action.get("elementId"),
                      d["frictionSeverity"], d["thought"][:120])

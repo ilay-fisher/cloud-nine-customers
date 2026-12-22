@@ -94,13 +94,17 @@ class StepContext:
 
 
 # ---------------------------------------------------------------- prompts
-def system_prompt(persona: Persona, language: str) -> str:
+def system_prompt(persona: Persona, language: str, screenshot: bool = True) -> str:
+    """screenshot=False (OBSERVATION_MODE=text): the model only gets the element list."""
+    sees = ("You see a screenshot where every interactive element has a coloured box with a number. "
+            if screenshot else
+            "You get no screenshot, only a numbered list of the interactive elements on the page. ")
     lang = "Hebrew" if language == "he" else "English"
     return (
         f"You are role-playing a real website visitor in a usability test.\n"
         f"Persona: {persona.id}. {persona.description}\nHow you browse: {persona.behaviour}\n"
         f"You are especially bothered by: {persona.friction_sensitivity}.\n"
-        f"You see a screenshot where every interactive element has a coloured box with a number. "
+        f"{sees}"
         f"You may only act on numbered elements. Choose exactly ONE action per turn.\n"
         f"Rules: stay in character; judge the UX honestly from this persona's view; "
         f"use 'done' only when the goal is visibly completed; use 'give_up' if this persona would realistically quit "
@@ -156,7 +160,7 @@ def _extract_json(text: str) -> dict:
 def _clamp_score(v) -> int:
     try:
         return max(0, min(100, int(v)))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 50
 
 
@@ -204,7 +208,8 @@ class LLM:
 
     @staticmethod
     def _summary_out(out: dict) -> dict:
-        crit = out.get("stepCritiques") or []
+        crit = out.get("stepCritiques")
+        crit = crit if isinstance(crit, list) else []
         return {"summary": str(out.get("summary", "")), "uxScore": _clamp_score(out.get("uxScore")),
                 "stepCritiques": [c for c in crit if isinstance(c, dict)]}
 
@@ -259,14 +264,16 @@ class BedrockLLM(LLM):
         content = [{"text": user_prompt(ctx)}]
         if ctx.image:
             content.append({"image": {"format": ctx.image_mime.split("/")[-1], "source": {"bytes": ctx.image}}})
-        return normalize_step(self._call(system_prompt(ctx.persona, ctx.language), content, STEP_TOOL))
+        system = system_prompt(ctx.persona, ctx.language, bool(ctx.image))
+        return normalize_step(self._call(system, content, STEP_TOOL))
 
     def summarize(self, persona, goal, language, steps, goal_achieved, images=None):
         content = [{"text": self._summary_prompt(goal, steps, goal_achieved)}]
         for n, data, mime in images or []:
             content += [{"text": f"Screenshot of step {n}:"},
                         {"image": {"format": mime.split("/")[-1], "source": {"bytes": data}}}]
-        out = self._call(system_prompt(persona, language), content, SUMMARY_TOOL, self.summary_model_id)
+        out = self._call(system_prompt(persona, language, bool(images)), content, SUMMARY_TOOL,
+                         self.summary_model_id)
         return self._summary_out(out)
 
 
@@ -316,14 +323,16 @@ class OpenAICompatLLM(LLM):
         if ctx.image:
             img = base64.b64encode(ctx.image).decode()
             content.append({"type": "image_url", "image_url": {"url": f"data:{ctx.image_mime};base64,{img}"}})
-        return normalize_step(self._call(system_prompt(ctx.persona, ctx.language), content, STEP_TOOL))
+        system = system_prompt(ctx.persona, ctx.language, bool(ctx.image))
+        return normalize_step(self._call(system, content, STEP_TOOL))
 
     def summarize(self, persona, goal, language, steps, goal_achieved, images=None):
         content = [{"type": "text", "text": self._summary_prompt(goal, steps, goal_achieved)}]
         for n, data, mime in images or []:
             content += [{"type": "text", "text": f"Screenshot of step {n}:"},
                         {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode()}"}}]
-        return self._summary_out(self._call(system_prompt(persona, language), content, SUMMARY_TOOL, self.summary_model))
+        system = system_prompt(persona, language, bool(images))
+        return self._summary_out(self._call(system, content, SUMMARY_TOOL, self.summary_model))
 
 
 class GeminiLLM(LLM):
@@ -379,7 +388,9 @@ class GeminiLLM(LLM):
             body["contents"][0]["parts"] = [{"text": hint + parts[0]["text"]}] + parts[1:]
             data = self._post(body, model)
         usage = data.get("usageMetadata", {})
-        self._count(usage.get("promptTokenCount"), usage.get("candidatesTokenCount"))
+        self._count(usage.get("promptTokenCount"),
+                    # thinking is billed as output but reported separately
+                    (usage.get("candidatesTokenCount") or 0) + (usage.get("thoughtsTokenCount") or 0))
         cands = data.get("candidates") or []
         if not cands:
             raise ValueError(f"gemini returned no candidates: {data.get('promptFeedback')}")
@@ -393,14 +404,16 @@ class GeminiLLM(LLM):
         parts = [{"text": user_prompt(ctx)}]
         if ctx.image:
             parts.append({"inlineData": {"mimeType": ctx.image_mime, "data": base64.b64encode(ctx.image).decode()}})
-        return normalize_step(self._call(system_prompt(ctx.persona, ctx.language), parts, STEP_TOOL))
+        system = system_prompt(ctx.persona, ctx.language, bool(ctx.image))
+        return normalize_step(self._call(system, parts, STEP_TOOL))
 
     def summarize(self, persona, goal, language, steps, goal_achieved, images=None):
         parts = [{"text": self._summary_prompt(goal, steps, goal_achieved)}]
         for n, data, mime in images or []:
             parts += [{"text": f"Screenshot of step {n}:"},
                       {"inlineData": {"mimeType": mime, "data": base64.b64encode(data).decode()}}]
-        return self._summary_out(self._call(system_prompt(persona, language), parts, SUMMARY_TOOL, self.summary_model))
+        system = system_prompt(persona, language, bool(images))
+        return self._summary_out(self._call(system, parts, SUMMARY_TOOL, self.summary_model))
 
 
 class MockLLM(LLM):
@@ -515,12 +528,13 @@ class HandoffLLM(LLM):
     def decide(self, ctx: StepContext) -> dict:
         key = f"step_{ctx.step_number}"
         shot = self._save_image(key, ctx.image, ctx.image_mime)
-        prompt = (system_prompt(ctx.persona, ctx.language) + "\n\n" + user_prompt(ctx) +
+        prompt = (system_prompt(ctx.persona, ctx.language, bool(ctx.image)) + "\n\n" + user_prompt(ctx) +
                   (f"\n\nScreenshot: {shot}" if shot else ""))
         return normalize_step(self._ask(key, prompt, STEP_TOOL))
 
     def summarize(self, persona, goal, language, steps, goal_achieved, images=None):
-        prompt = system_prompt(persona, language) + "\n\n" + self._summary_prompt(goal, steps, goal_achieved)
+        prompt = (system_prompt(persona, language, bool(images)) + "\n\n"
+                  + self._summary_prompt(goal, steps, goal_achieved))
         for n, data, mime in images or []:
             prompt += f"\nScreenshot of step {n}: {self._save_image(f'summary_step_{n}', data, mime)}"
         return self._summary_out(self._ask("summary", prompt, SUMMARY_TOOL))
