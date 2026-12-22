@@ -65,7 +65,7 @@ def test_upload_error_marks_the_run_failed(aws, stub_url, monkeypatch, broken):
     assert "reports/job-u/non_tech_user/report.json" not in _keys(s3)
     row = _row(ddb, "job-u", "non_tech_user")
     assert row["status"] == {"S": "FAILED"} and "reportKey" not in row
-    assert row["error"]["S"] == "upload failed: RuntimeError"  # short, no message that could carry secrets
+    assert row["error"]["S"] == "upload failed: RuntimeError: AccessDenied for <path>"  # one short line
 
 
 # ---------- E2: setup errors ----------
@@ -253,3 +253,30 @@ def test_failed_summary_call_does_not_expose_the_error(env, stub_url, monkeypatc
     report = run(Config(job_id="t-err2", url=stub_url, persona="non_tech_user", goal="Buy a cable"))
     assert report["status"] == "COMPLETED" and "/Users" not in report["summary"]
     assert report["summary"] == "No summary was generated for this run."
+
+
+@pytest.mark.parametrize("where", ["__enter__", "goto"])
+def test_crash_detail_is_logged_once_and_kept_out_of_report_and_status(env, aws, stub_url, monkeypatch, caplog,
+                                                                       where):
+    _, ddb = aws
+
+    def crash(self, *a):
+        raise OSError("BrowserType.launch: Target closed\n" + "browser log line\n" * 120 + "END-OF-LOG")
+
+    monkeypatch.setattr(agent_mod.BrowserSession, where, crash)
+    caplog.set_level("INFO")
+    cfg = Config(job_id="job-c", url=stub_url, persona="non_tech_user", goal="Buy a cable")
+    report = run(cfg)
+    assert report["summary"] == "The test could not be completed because of a technical error."
+    reason = "crash: OSError: BrowserType.launch: Target closed"
+    assert _row(ddb, "job-c", "non_tech_user")["error"]["S"] == reason
+    debug = json.loads((env / cfg.report_prefix / "debug.json").read_text())
+    assert debug["stopReason"] == reason and "END-OF-LOG" in debug["errorDetail"]
+    messages = [r.getMessage() for r in caplog.records if r.name.startswith("ux_agent")]
+    assert sum("END-OF-LOG" in m for m in messages) == 1
+    final = messages[-1]
+    assert reason in final and "\n" not in final
+
+
+def test_one_line_reason_is_capped():
+    assert len(agent_mod._short_error(ValueError("x" * 900))) <= 200
