@@ -116,3 +116,28 @@ def test_summary(monkeypatch, fake_http):
     queue.append(_resp({"summary": "קשה למצוא סינון", "uxScore": 140}))
     s = GeminiLLM("m").summarize(get_persona("non_tech_user"), "g", "he", [], False)
     assert s == {"summary": "קשה למצוא סינון", "uxScore": 100, "stepCritiques": []}  # clamped
+
+
+def test_default_models(monkeypatch):
+    for k in ("GEMINI_MODEL", "GEMINI_SUMMARY_MODEL"):
+        monkeypatch.delenv(k, raising=False)
+    cfg = Config()
+    assert (cfg.gemini_model, cfg.gemini_summary_model) == ("gemini-3.5-flash-lite", "gemini-3.6-flash")
+
+
+def test_output_budget_leaves_room_for_thinking(monkeypatch, ctx, fake_http):
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    calls, queue = fake_http
+    queue.append(_resp(STEP))
+    GeminiLLM("m").decide(ctx)
+    assert json.loads(calls[0].data)["generationConfig"]["maxOutputTokens"] == 4000
+
+
+@pytest.mark.parametrize("parts", [[], [{"text": '{"thought": "cut'}]])
+def test_truncated_reply_is_a_clear_error(monkeypatch, ctx, fake_http, parts):
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    calls, queue = fake_http
+    body = {"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": parts}}]}
+    queue.append(io.BytesIO(json.dumps(body).encode()))
+    with pytest.raises(RuntimeError, match="MAX_TOKENS"):
+        GeminiLLM("m").decide(ctx)
