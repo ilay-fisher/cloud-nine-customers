@@ -1,4 +1,5 @@
 """LLM layer. One interface, several providers:
+  * anthropic - Claude API with structured output (anthropic_llm.py)
   * gemini  - Google Gemini API, structured JSON output (production/PoC; Bedrock is not in the student lab)
   * bedrock - Amazon Bedrock Converse API with forced tool use (kept in case Bedrock becomes available)
   * openai  - any OpenAI-compatible endpoint
@@ -517,6 +518,9 @@ class HandoffLLM(LLM):
 def make_llm(cfg) -> LLM:
     if cfg.llm_provider == "handoff":
         return HandoffLLM(cfg.resolved_handoff_dir, cfg.handoff_timeout_s)
+    if cfg.llm_provider == "anthropic":
+        from .anthropic_llm import AnthropicLLM
+        return AnthropicLLM(cfg.anthropic_model, cfg.anthropic_summary_model)
     if cfg.llm_provider == "gemini":
         return GeminiLLM(cfg.gemini_model, summary_model=cfg.gemini_summary_model)
     if cfg.llm_provider == "bedrock":

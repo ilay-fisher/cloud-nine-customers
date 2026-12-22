@@ -42,9 +42,11 @@ class Config:
     allowed_hosts: str = field(default_factory=lambda: _env("ALLOWED_HOSTS", ""))  # comma list; empty = start URL's host only
 
     # LLM
-    llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "mock"))  # mock | gemini | openai | bedrock | handoff
+    llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "mock"))  # mock | anthropic | gemini | openai | bedrock | handoff
     gemini_model: str = field(default_factory=lambda: _env("GEMINI_MODEL", "gemini-2.5-flash-lite"))      # cheap: every step
     gemini_summary_model: str = field(default_factory=lambda: _env("GEMINI_SUMMARY_MODEL", "gemini-2.5-flash"))  # stronger: once per run
+    anthropic_model: str = field(default_factory=lambda: _env("ANTHROPIC_MODEL", "claude-haiku-5-5"))
+    anthropic_summary_model: str | None = field(default_factory=lambda: _env("ANTHROPIC_SUMMARY_MODEL"))
     openai_summary_model: str | None = field(default_factory=lambda: _env("OPENAI_SUMMARY_MODEL"))
     bedrock_summary_model_id: str | None = field(default_factory=lambda: _env("BEDROCK_SUMMARY_MODEL_ID"))
     # Observation (token saving)

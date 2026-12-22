@@ -67,7 +67,9 @@ def test_request_shape(api):
     assert d["action"] == {"type": "click", "elementId": 4, "value": ""} and d["frictionSeverity"] == "HIGH"
     req = calls[0]
     assert str(req.url) == "https://api.anthropic.com/v1/messages"
-    assert req.headers["x-api-key"] == KEY
+    # SDK versions differ in the auth header they use (x-api-key or Authorization: Bearer)
+    assert req.headers.get("x-api-key", req.headers.get("authorization", "")).endswith(KEY)
+    assert KEY not in str(req.url) and KEY.encode() not in req.content
     body = json.loads(req.content)
     assert set(body) == {"model", "max_tokens", "system", "messages", "output_config"}  # no temperature, tools...
     assert body["model"] == "claude-haiku-5-5" and body["max_tokens"] == 4000
