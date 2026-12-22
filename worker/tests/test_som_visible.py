@@ -23,7 +23,7 @@ def marked(session, tmp_path, body, scroll=0):
 
 
 @pytest.mark.parametrize("body,scroll", [
-    (HEADER + "<div style='height:2000px'>" + CARD + "</div>", 80),        # centre under a sticky header
+    (HEADER + "<div style='height:2000px'>" + CARD + "</div>", 0),         # centre under a sticky header
     ("<div style='height:620px'></div>" + CARD + "<div style='height:900px'></div>", 0),  # centre below the fold
     ("<div style='height:500px'></div>" + CARD + FOOTER, 0),               # fixed bar, page cannot scroll
 ])

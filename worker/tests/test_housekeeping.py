@@ -34,4 +34,4 @@ def test_claude_sdk_is_pinned_to_the_tested_version():
 
 def test_env_file_does_not_break_the_docker_image():
     """docker --env-file overrides the image: ./out is not writable for pwuser in /app."""
-    assert not any(ln.startswith("OUTPUT_DIR=") for ln in ENV_LINES)
+    assert not any(ln.startswith(("OUTPUT_DIR=", "LLM_PROVIDER=")) for ln in ENV_LINES)
