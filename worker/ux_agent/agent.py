@@ -30,6 +30,8 @@ log = logging.getLogger(__name__)
 # Worst case: a decision arrives at 125 s and its action is slow and leaves the site (read href 10 s +
 # click 5 s + settle 3 s + go back 10 s + settle 3 s + sleep 3 s), ending at 159 s. The summary is then
 # skipped and 21 s remain. "Settle" is browser.SETTLE_CAP_MS.
+# The LLM limits are wall-clock: llm.wall_clock abandons a call still running at its deadline (a reply that
+# trickles in passes every socket timeout); a deadline under 1 s away is waited for 1 s.
 # Not bounded here: video flush and upload time, and container start-up.
 SUMMARY_RESERVE_S = 25
 

@@ -32,3 +32,6 @@
 | 2026-12-22 | `MAX_RUNTIME_SECONDS` is a deadline for LLM calls: steps end by budget − 25 s, summary by budget | the 180 s task limit must not lose the report | done |
 | 2026-12-22 | On any failure: generic report summary, one-line `error` on the row, detail in debug.json and log; report.json uploaded last | no internals in the dashboard; no report with missing files | done |
 | 2026-12-22 | A retry-after longer than 10 s is not waited for | the SDK would sleep past the runtime budget | done |
+| 2026-12-22 | The LLM deadline is wall-clock: each provider call runs in a daemon thread that is abandoned at the deadline; Playwright stays on the main thread | socket timeouts are per read, a trickling reply ran far past the budget | done |
+| 2026-12-22 | Any unexpected error ends as `FAILED` with `error` on the row, even if the report cannot be written | a row must not stay `RUNNING` | done |
+| 2026-12-22 | `OUTPUT_DIR` and `LLM_PROVIDER` are commented out in `.env.example` | with `docker run --env-file` they replaced the image's `/tmp/out` and provider | done |

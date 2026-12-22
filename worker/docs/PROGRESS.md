@@ -50,3 +50,4 @@
 - Mock on the built `demo-site`: desktop reaches checkout with one product in 4 steps (uxScore 77), mobile in 6 (59).
 - Non-numeric settings end as `FAILED`; a new or successful attempt removes the old `error`.
 - Fixed: successful runs were writing an `error` attribute. `anthropic` pinned to 2.25.0.
+- Reviewer defects fixed: trickling replies, lone surrogates, unwritable output folder, action fields and casing per contract, partly covered elements.
