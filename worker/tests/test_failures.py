@@ -348,17 +348,13 @@ def test_unexpected_error_while_publishing_still_ends_failed(env, aws, stub_url,
 
 def test_unwritable_output_dir_ends_failed(aws, tmp_path, stub_url, monkeypatch):
     _, ddb = aws
-    locked = tmp_path / "locked"
-    locked.mkdir()
-    locked.chmod(0o500)
-    monkeypatch.setenv("OUTPUT_DIR", str(locked / "out"))
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a regular file")  # nothing can be created below it, not even by root
+    monkeypatch.setenv("OUTPUT_DIR", str(blocker / "out"))
     monkeypatch.setattr(sys, "argv", ["run.py"])
     monkeypatch.setenv("JOB_ID", "job-w")
     monkeypatch.setenv("PERSONA", "non_tech_user")
     monkeypatch.setenv("URL", stub_url)
-    try:
-        assert cli.main() == 1
-    finally:
-        locked.chmod(0o700)
+    assert cli.main() == 1
     row = _row(ddb, "job-w", "non_tech_user")
-    assert row["status"] == {"S": "FAILED"} and "PermissionError" in row["error"]["S"]
+    assert row["status"] == {"S": "FAILED"} and "Not a directory" in row["error"]["S"]
