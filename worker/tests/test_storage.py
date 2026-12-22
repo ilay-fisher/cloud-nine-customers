@@ -83,6 +83,7 @@ def test_full_mock_run_uploads_everything_the_report_points_to(aws, stub_url):
     row = _row(ddb, "job-full", "impatient_mobile_shopper")
     assert row["status"] == {"S": "COMPLETED"} and row["uxScore"] == {"N": str(report["uxScore"])}
     assert row["reportKey"] == {"S": f"{cfg.report_prefix}/report.json"}
+    assert "error" not in row  # a successful run must not report one
 
 
 @pytest.mark.parametrize("status", ["RUNNING", "COMPLETED"])
