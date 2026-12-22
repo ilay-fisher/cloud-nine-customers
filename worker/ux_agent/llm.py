@@ -421,13 +421,21 @@ class MockLLM(LLM):
     pipeline (SoM, actions, loop guard, video, report) can be tested for free."""
     name = "mock"
     FUNNEL = [  # later stages first: always take the furthest step available
-        ("checkout", ["לתשלום", "מעבר לקופה", "checkout", "pay", "תשלום"], "MEDIUM",
+        ("checkout", ["לתשלום", "מעבר לקופה", "checkout", "pay"], "MEDIUM",
          "כפתור המעבר לתשלום קשה לזיהוי", "להדגיש את כפתור התשלום בצבע בולט"),
         ("cart", ["לסל", "עגלה", "סל קניות", "cart"], "LOW", "", ""),
         ("add", ["הוסף לסל", "הוספה לסל", "add to cart", "buy", "קנה"], "LOW", "", ""),
         ("product", ["₪", "ש\"ח", "product", "מוצר"], "MEDIUM",
          "אין סינון מחיר גלוי ברשימת המוצרים", "להציג סרגל סינון מחיר בראש העמוד"),
     ]
+
+    @staticmethod
+    def _has_word(word: str, label: str) -> bool:
+        """Whole words only ("קנה" is not in "התקנה"). A digit may touch the word, as in "69ש\"ח"."""
+        word = word.lower()
+        before = r"(?<![^\W\d])" if word[0].isalnum() else ""
+        after = r"(?![^\W\d])" if word[-1].isalnum() else ""
+        return re.search(before + re.escape(word) + after, label) is not None
 
     def __init__(self):
         super().__init__()
@@ -443,9 +451,12 @@ class MockLLM(LLM):
                 "issueDescription": "", "recommendation": "", "goalAchieved": True})
         for stage, words, sev, issue, rec in self.FUNNEL:
             for e in ctx.elements:
-                label = f"{e.get('text', '')} {e.get('href') or ''}".lower()
+                label = f"{e.get('text', '')} {e.get('href') or ''} {' '.join(e.get('prices') or [])}".lower()
                 key = (ctx.url, e["id"])
-                if key in self.tried or not any(w.lower() in label for w in words):
+                is_card = e.get("tag") == "a" and ("₪" in label or "product" in label)
+                if stage == "add" and is_card:
+                    continue
+                if key in self.tried or not any(self._has_word(w, label) for w in words):
                     continue
                 if stage in ("cart", "checkout") and not self.added:
                     continue
