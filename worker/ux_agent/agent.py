@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import random
+import re
 import time
 import traceback
 from urllib.parse import urlparse
@@ -41,10 +42,11 @@ def _redact(text: str) -> str:
 
 
 def _short_error(e: Exception) -> str:
-    """For the DynamoDB `error` attribute. Only our own setup messages are included; other
-    exception texts may hold paths or request data."""
-    name = type(e).__name__
-    return f"{name}: {str(e)[:200]}" if type(e) in (ValueError, RuntimeError) else name
+    """One line for the final log, debug stopReason and the DynamoDB `error` attribute: type plus
+    first message line, at most 200 characters, without secrets or local paths."""
+    first = (str(e).strip().splitlines() or [""])[0]
+    first = re.sub(r"(?<![\w:/.])/(?:[^/\s'\"]+/)+[^/\s'\"]*", "<path>", _redact(first))
+    return f"{type(e).__name__}: {first}"[:200]
 
 
 def _write_json(storage: Storage, key: str, data: dict) -> None:
@@ -59,12 +61,12 @@ def _publish(cfg: Config, storage: Storage, report: dict, debug: dict, error: st
     try:
         storage.upload_prefix(prefix)
     except Exception as e:  # noqa: BLE001
-        log.exception("upload failed")
+        log.exception("upload failed")  # the only place this detail is logged
         report.update(status="FAILED", uxScore=0)
         _write_json(storage, f"{prefix}/report.json", report)
-        storage.set_status("FAILED", error=f"upload failed: {type(e).__name__}")  # no reportKey: it is not there
+        storage.set_status("FAILED", error=f"upload failed: {_short_error(e)}"[:200])  # no reportKey: it is not there
         return report
-    extra = {"error": error or "run failed, see debug.json"} if report["status"] == "FAILED" else {}
+    extra = {"error": error or "run failed, see debug.json"}  # one line if report["status"] == "FAILED" else {}
     storage.set_status(report["status"], uxScore=report["uxScore"], reportKey=f"{prefix}/report.json", **extra)
     return report
 
@@ -79,10 +81,14 @@ def run(cfg: Config) -> dict:
     except Exception as e:  # noqa: BLE001 - bad config, missing API key
         if not cfg.ids_usable:
             raise
-        log.error("setup failed: %s", e)
+        detail = _redact(traceback.format_exc())
+        log.error("setup failed\n%s", detail)
+        reason = f"setup failed: {_short_error(e)}"[:200]
         report = build_report(cfg.job_id, cfg.persona, "FAILED", 0, failure_summary(cfg.resolved_language),
                               [], video_available=False)
-        return _publish(cfg, storage, report, {"stopReason": f"setup failed: {_short_error(e)}"}, _short_error(e))
+        report = _publish(cfg, storage, report, {"stopReason": reason, "errorDetail": detail}, reason)
+        log.info("done: status=FAILED stop=%s", reason)
+        return report
     prefix = cfg.report_prefix
     lang = cfg.resolved_language
     allowed = {h.strip() for h in cfg.allowed_hosts.split(",") if h.strip()} or {urlparse(cfg.url).hostname}
@@ -97,6 +103,7 @@ def run(cfg: Config) -> dict:
     decisions: list[dict] = []  # internal records (contract fields + result/url/elements)
     stop_reason, goal_achieved, status = "max steps reached", False, "COMPLETED"
 
+    error_detail = None  # full traceback, for debug.json
     session = BrowserSession(cfg.viewport, storage.local_path(f"{prefix}/_video_tmp/x").parent,
                              headless=cfg.headless, chromium_path=cfg.chromium_path, allowed_hosts=allowed)
     video_ok = False
@@ -126,8 +133,9 @@ def run(cfg: Config) -> dict:
             try:
                 d = llm.decide(ctx)
             except Exception as e:  # noqa: BLE001
-                log.error("LLM call failed at step %d\n%s", n, _redact(traceback.format_exc()))
-                stop_reason = _redact(f"LLM error: {e}")
+                error_detail = _redact(traceback.format_exc())
+                log.error("LLM call failed at step %d\n%s", n, error_detail)
+                stop_reason = f"LLM error: {_short_error(e)}"[:200]
                 shot.unlink(missing_ok=True)
                 if not decisions:
                     status = "FAILED"
@@ -161,8 +169,9 @@ def run(cfg: Config) -> dict:
             if n < cfg.max_steps:
                 time.sleep(random.uniform(cfg.step_delay_min, cfg.step_delay_max))  # rate limit (mandatory)
     except Exception as e:  # noqa: BLE001 - e.g. site unreachable
-        log.error("run crashed\n%s", _redact(traceback.format_exc()))
-        stop_reason, status = _redact(f"crash: {type(e).__name__}: {e}"), "FAILED"
+        error_detail = _redact(traceback.format_exc())
+        log.error("run crashed\n%s", error_detail)
+        stop_reason, status = f"crash: {_short_error(e)}"[:200], "FAILED"
     finally:
         try:
             video_ok = session.close(storage.local_path(f"{prefix}/session.webm")) is not None
@@ -187,7 +196,7 @@ def run(cfg: Config) -> dict:
         try:
             s = llm.summarize(persona, cfg.goal, lang, steps, goal_achieved, images=review)
         except Exception as e:  # noqa: BLE001
-            log.warning("summary call failed: %s", _redact(str(e)))
+            log.warning("summary call failed: %s", _short_error(e))
     elif steps:
         log.warning("runtime budget used up: skipping the LLM summary")
         stop_reason += "; summary skipped, runtime budget used up"
@@ -204,7 +213,9 @@ def run(cfg: Config) -> dict:
              "llmScore": s["uxScore"], "llm": llm.name, "durationSec": round(time.monotonic() - t0, 1),
              "observation": {**obs, "summaryImages": len(review)}, "usage": llm.usage,
              "steps": [{k: d.get(k) for k in ("stepNumber", "url", "state", "result")} for d in decisions]}
-    report = _publish(cfg, storage, report, debug)
+    if error_detail:
+        debug["errorDetail"] = error_detail
+    report = _publish(cfg, storage, report, debug, stop_reason)
     log.info("done: status=%s uxScore=%s stop=%s (%.1fs)", report["status"], report["uxScore"], stop_reason,
              debug["durationSec"])
     return report
