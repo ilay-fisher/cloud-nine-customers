@@ -30,8 +30,9 @@ def test_goal_achieved_string_is_not_truthy(raw, expected):
 
 
 @pytest.mark.parametrize("eid", [float("inf"), float("-inf"), float("nan"), "Infinity", 1e999])
-def test_non_finite_element_id_is_dropped(eid):
-    assert normalize_step({"action": {"type": "click", "elementId": eid}})["action"]["elementId"] is None
+def test_non_finite_element_id_is_not_usable(eid):
+    with pytest.raises(ValueError, match="elementId"):
+        normalize_step({"action": {"type": "click", "elementId": eid}})
 
 
 @pytest.mark.parametrize("kind,eid,value,expected", [

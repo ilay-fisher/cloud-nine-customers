@@ -24,7 +24,7 @@ from pathlib import Path
 
 from .observation import compact_history, format_elements
 from .personas import Persona
-from .report import NO_ELEMENT_ACTIONS, VALUE_ACTIONS
+from .report import ELEMENT_ACTIONS, NO_ELEMENT_ACTIONS, VALUE_ACTIONS
 
 log = logging.getLogger(__name__)
 
@@ -141,12 +141,27 @@ def _clean(v):
     return v
 
 
+def api_key(name: str) -> str:
+    """The secret from the environment without surrounding whitespace. A key that could not go into an
+    HTTP header is refused here, with a message that does not contain it."""
+    key = os.environ.get(name, "").strip()
+    if not key:
+        raise RuntimeError(f"{name} is not set")
+    if not (key.isascii() and key.isprintable()) or " " in key:
+        raise ValueError(f"{name} contains whitespace, control or non-ASCII characters")
+    return key
+
+
 def normalize_step(raw: dict) -> dict:
     """Make the model output safe to use: fill defaults, clamp enums."""
     raw = _clean(raw)
+    if not isinstance(raw, dict):
+        raise ValueError("model reply is not an object with an action")
     action = raw.get("action") or {}
     if isinstance(action, str):  # some models flatten it
         action = {"type": action}
+    if not isinstance(action, dict):
+        raise ValueError("model returned an action that is not an object")
     a_type = str(action.get("type") or "").strip().lower()
     if a_type not in ACTION_TYPES:
         a_type = "give_up"
@@ -157,12 +172,14 @@ def normalize_step(raw: dict) -> dict:
         eid = None
     value = str(action.get("value") or "") if a_type in VALUE_ACTIONS else ""
     if a_type == "scroll":
-        value = value.strip().lower()
+        value = "up" if value.strip().lower() == "up" else "down"
     if a_type in NO_ELEMENT_ACTIONS:
         eid = None
+    elif eid is None and a_type in ELEMENT_ACTIONS:
+        raise ValueError(f"model returned {a_type} without a usable elementId")
     sev = str(raw.get("frictionSeverity", "LOW")).strip().upper()
     return {
-        "thought": str(raw.get("thought", "")).strip(),
+        "thought": str(raw.get("thought") or "").strip(),
         "action": {"type": a_type, "elementId": eid, "value": value},
         "frictionSeverity": sev if sev in SEVERITIES else "LOW",
         "issueDescription": str(raw.get("issueDescription", "") or ""),
@@ -261,7 +278,7 @@ class LLM:
         out = _clean(out)
         crit = out.get("stepCritiques")
         crit = crit if isinstance(crit, list) else []
-        return {"summary": str(out.get("summary", "")), "uxScore": _clamp_score(out.get("uxScore")),
+        return {"summary": str(out.get("summary") or "").strip(), "uxScore": _clamp_score(out.get("uxScore")),
                 "stepCritiques": [c for c in crit if isinstance(c, dict)]}
 
     def _summary_prompt(self, goal, steps, goal_achieved):
@@ -338,9 +355,7 @@ class OpenAICompatLLM(LLM):
         self.summary_model = summary_model or model
         self.base_url = base_url.rstrip("/")
         self.model = model
-        self.key = os.environ.get("OPENAI_API_KEY")
-        if not self.key:
-            raise RuntimeError("OPENAI_API_KEY is not set")
+        self.key = api_key("OPENAI_API_KEY")
 
     @wall_clock
     def _call(self, system: str, user_content: list, tool: dict, model: str | None = None) -> dict:
@@ -401,9 +416,7 @@ class GeminiLLM(LLM):
         self.model = model
         self.summary_model = summary_model or model
         self.base_url = (base_url or self.BASE).rstrip("/")
-        self.key = os.environ.get("GEMINI_API_KEY")
-        if not self.key:
-            raise RuntimeError("GEMINI_API_KEY is not set (free key: https://aistudio.google.com/apikey)")
+        self.key = api_key("GEMINI_API_KEY")  # free key: https://aistudio.google.com/apikey
 
     def _post(self, body: dict, model: str) -> dict:
         req = urllib.request.Request(

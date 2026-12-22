@@ -3,6 +3,7 @@ from __future__ import annotations
 
 SEVERITY_PENALTY = {"HIGH": 15, "MEDIUM": 7, "LOW": 2}
 ACTIONS = ("click", "type", "select", "scroll", "back", "done", "give_up")
+ELEMENT_ACTIONS = ("click", "type", "select")            # these need an elementId
 VALUE_ACTIONS = ("type", "select", "scroll")                # only these carry a value
 NO_ELEMENT_ACTIONS = ("scroll", "back", "done", "give_up")  # elementId is null for these
 
@@ -87,6 +88,10 @@ def validate_report(r: dict) -> list[str]:
                 errs.append(f"step {i}: value not allowed for {a['type']}")
             if a["elementId"] is not None and a["type"] in NO_ELEMENT_ACTIONS:
                 errs.append(f"step {i}: elementId must be null for {a['type']}")
+            if a["elementId"] is None and a["type"] in ELEMENT_ACTIONS:
+                errs.append(f"step {i}: {a['type']} needs an elementId")
+            if a["type"] == "scroll" and a.get("value", "down") not in ("up", "down"):
+                errs.append(f"step {i}: scroll value must be up or down")
         for k in ("thought", "issueDescription", "recommendation"):
             if not isinstance(s.get(k), str):
                 errs.append(f"step {i}: {k} not a string")

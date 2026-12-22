@@ -4,7 +4,7 @@ Rule (ilay): **tests before code.** For each change: write the failing test → 
 
 ```bash
 pip install -r requirements-dev.txt
-pytest -q                      # everything, ~80 s, no network, no real AWS (moto), no API key
+pytest -q                      # everything: no network, no real AWS (moto), no API key
 pytest -q tests/test_gemini.py # one file
 ```
 

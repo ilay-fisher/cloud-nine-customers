@@ -2,6 +2,7 @@
 locally (CLI flags override env) and inside the Fargate container (env only)."""
 from __future__ import annotations
 
+import math
 import os
 import re
 import uuid
@@ -38,6 +39,8 @@ NUMERIC = {"max_steps": "MAX_STEPS", "step_delay_min": "STEP_DELAY_MIN", "step_d
 
 
 SAFE_ID = r"[A-Za-z0-9_\-]+"
+MIN_RUNTIME_S = 30     # less leaves no room for even one step
+MIN_STEP_DELAY_S = 2   # course safety rule; only the mock, which calls nobody, may go faster
 
 
 @dataclass
@@ -107,10 +110,17 @@ class Config:
         for attr, env_name in NUMERIC.items():
             if isinstance(getattr(self, attr), str):
                 raise ValueError(f"{env_name} must be a number")
+        for attr, env_name in NUMERIC.items():
+            if not math.isfinite(getattr(self, attr)):
+                raise ValueError(f"{env_name} must be a finite number")
+        if self.max_runtime_s < MIN_RUNTIME_S:
+            raise ValueError(f"MAX_RUNTIME_SECONDS must be at least {MIN_RUNTIME_S}")
         if not 1 <= self.max_steps <= 10:
             raise ValueError("MAX_STEPS must be between 1 and 10 (course safety cap)")
         if self.step_delay_min < 0 or self.step_delay_max < self.step_delay_min:
             raise ValueError("bad STEP_DELAY_MIN/MAX")
+        if self.llm_provider != "mock" and self.step_delay_min < MIN_STEP_DELAY_S:
+            raise ValueError(f"STEP_DELAY_MIN must be at least {MIN_STEP_DELAY_S} (course safety rule)")
         if self.observation_mode not in ("hybrid", "text"):
             raise ValueError("OBSERVATION_MODE must be hybrid or text")
         if self.viewport not in ("desktop", "mobile"):

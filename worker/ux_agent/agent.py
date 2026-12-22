@@ -8,7 +8,7 @@ import random
 import re
 import time
 import traceback
-from urllib.parse import urlparse
+from urllib.parse import quote, quote_plus, urlparse
 
 from .browser import ActionError, BrowserSession
 from .config import Config
@@ -34,21 +34,36 @@ log = logging.getLogger(__name__)
 # trickles in passes every socket timeout); a deadline under 1 s away is waited for 1 s.
 # Not bounded here: video flush and upload time, and container start-up.
 SUMMARY_RESERVE_S = 25
+STATUS_GRACE_S = 20  # status write retries may start until this long after MAX_RUNTIME_SECONDS
+
+
+class StatusNotRecorded(RuntimeError):
+    """The run finished, but its final status could not be written to the jobs table."""
+
+    def __init__(self, report: dict):
+        super().__init__("final status not written to the jobs table")
+        self.report = report
 
 
 def _redact(text: str) -> str:
     """Removes secret env values from text that goes to logs or debug.json."""
+    forms = set()
     for name, value in os.environ.items():
         if value and len(value) > 7 and name.endswith(("_API_KEY", "_TOKEN", "_SECRET_ACCESS_KEY")):
-            text = text.replace(value, "***")
+            for v in (value, value.strip()):  # as set, as sent, and as error messages may escape it
+                forms |= {v, repr(v)[1:-1], repr(v.encode("utf-8", "replace"))[2:-1],
+                          quote(v, safe=""), quote_plus(v)}
+    for form in sorted(forms, key=len, reverse=True):
+        if len(form) > 7:
+            text = text.replace(form, "***")
     return text
 
 
 def _short_error(e: Exception) -> str:
     """One line for the final log, debug stopReason and the DynamoDB `error` attribute: type plus
     first message line, at most 200 characters, without secrets or local paths."""
-    first = (str(e).strip().splitlines() or [""])[0]
-    first = re.sub(r"(?<![\w:/.])/(?:[^/\s'\"]+/)+[^/\s'\"]*", "<path>", _redact(first))
+    first = (_redact(str(e)).strip().splitlines() or [""])[0]  # redact first: a key may hold a newline
+    first = re.sub(r"(?<![\w:/.])/(?:[^/\s'\"]+/)+[^/\s'\"]*", "<path>", first)
     return f"{type(e).__name__}: {first}"[:200]
 
 
@@ -65,7 +80,7 @@ def _publish(cfg: Config, storage: Storage, report: dict, debug: dict, error: st
     try:
         storage.upload_prefix(prefix)
     except Exception as e:  # noqa: BLE001
-        log.exception("upload failed")  # the only place this detail is logged
+        log.error("upload failed\n%s", _redact(traceback.format_exc()))
         reason = f"upload failed: {_short_error(e)}"[:200]
         report.update(status="FAILED", uxScore=0, summary=failure_summary(cfg.resolved_language))
         debug.update(stopReason=reason, errorDetail=_redact(traceback.format_exc()))
@@ -94,20 +109,26 @@ def _abort(cfg: Config, storage: Storage, e: Exception) -> dict:
         if storage.upload_prefix(prefix):
             extra["reportKey"] = f"{prefix}/report.json"
     except Exception:  # noqa: BLE001
-        log.exception("could not save the failure report")
+        log.error("could not save the failure report\n%s", _redact(traceback.format_exc()))
     storage.set_status("FAILED", uxScore=0, **extra)
     return report
 
 
 def run(cfg: Config) -> dict:
-    """One persona run. Returns the report; raises only if job id / persona cannot be used as keys."""
+    """One persona run. Returns the report. Raises StatusNotRecorded if the final status could not be
+    written, and other errors only if job id or persona is empty."""
     storage = Storage(cfg)
+    if isinstance(cfg.max_runtime_s, int):
+        storage.retry_until = time.monotonic() + max(cfg.max_runtime_s, 0) + STATUS_GRACE_S
     try:
-        return _run(cfg, storage)
+        report = _run(cfg, storage)
     except Exception as e:  # noqa: BLE001
         if not cfg.ids_usable:
             raise
-        return _abort(cfg, storage, e)
+        report = _abort(cfg, storage, e)
+    if storage.final_status_lost:
+        raise StatusNotRecorded(report)
+    return report
 
 
 def _run(cfg: Config, storage: Storage) -> dict:
@@ -116,13 +137,16 @@ def _run(cfg: Config, storage: Storage) -> dict:
         persona = get_persona(cfg.persona)
         llm = make_llm(cfg)
     except Exception as e:  # noqa: BLE001 - bad config, missing API key
-        if not cfg.ids_usable:
+        if not (cfg.job_id and cfg.persona):
             raise
         detail = _redact(traceback.format_exc())
         log.error("setup failed\n%s", detail)
         reason = f"setup failed: {_short_error(e)}"[:200]
         report = build_report(cfg.job_id, cfg.persona, "FAILED", 0, failure_summary(cfg.resolved_language),
                               [], video_available=False)
+        if not cfg.ids_usable:  # not safe in paths or S3 keys, but still the DynamoDB key of the row
+            storage.set_status("FAILED", error=reason)
+            return report
         report = _publish(cfg, storage, report, {"stopReason": reason, "errorDetail": detail}, reason)
         log.info("done: status=FAILED stop=%s", reason)
         return report
@@ -221,6 +245,8 @@ def _run(cfg: Config, storage: Storage) -> dict:
                 f.unlink()
             tmp.rmdir()
 
+    if not decisions and status != "FAILED":
+        status = "FAILED"  # nothing was tried, so there is nothing to score
     steps = [contract_step(prefix, d["stepNumber"], d) for d in decisions]
     # The stronger summary model re-checks the steps that had friction (or the last ones) and may correct them.
     flagged = [st["stepNumber"] for st in steps if st["frictionSeverity"] != "LOW"] or [st["stepNumber"] for st in steps]
@@ -235,6 +261,7 @@ def _run(cfg: Config, storage: Storage) -> dict:
     elif steps and summary_deadline - time.monotonic() >= MIN_CALL_S:
         try:
             s = llm.summarize(persona, cfg.goal, lang, steps, goal_achieved, images=review)
+            s["summary"] = s["summary"] or fallback
         except Exception as e:  # noqa: BLE001
             log.warning("summary call failed: %s", _short_error(e))
     elif steps:

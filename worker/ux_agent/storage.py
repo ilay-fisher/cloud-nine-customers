@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 log = logging.getLogger(__name__)
+FINAL_WRITE_TRIES = 3
 mimetypes.add_type("video/webm", ".webm")
 
 
@@ -17,6 +18,8 @@ class Storage:
         self.cfg = cfg
         self.local_root = Path(cfg.output_dir)
         self.s3 = self.ddb = None
+        self.retry_until = float("inf")  # time.monotonic(): no status retry starts after this
+        self.final_status_lost = False
         if cfg.s3_bucket or cfg.jobs_table:
             import boto3
             from botocore.config import Config as BotoConfig
@@ -49,7 +52,9 @@ class Storage:
         return n
 
     def set_status(self, status: str, **extra) -> None:
-        """Updates the persona row: PK jobId, SK personaId (agree the exact attribute names with the infra owner)."""
+        """Updates the persona row: PK jobId, SK personaId (agree the exact attribute names with the infra owner).
+        RUNNING is best effort. A final status is tried a few times; if it still fails, final_status_lost is set.
+        FAILED removes the score and report key of an earlier attempt unless this one gives them."""
         if not self.ddb:
             return
         names = {"#s": "status", "#u": "updatedAt"}
@@ -60,13 +65,24 @@ class Storage:
             values[f":e{i}"] = {"N": str(v)} if isinstance(v, (int, float)) else {"S": str(v)}
             sets.append(f"#e{i} = :e{i}")
         expression = "SET " + ", ".join(sets)
-        if status != "FAILED":  # a new or successful attempt: an earlier error no longer applies
-            names["#err"] = "error"
-            expression += " REMOVE #err"
-        try:
-            self.ddb.update_item(TableName=self.cfg.jobs_table,
-                                 Key={"jobId": {"S": self.cfg.job_id}, "SK": {"S": self.cfg.persona}},
-                                 UpdateExpression=expression,
-                                 ExpressionAttributeNames=names, ExpressionAttributeValues=values)
-        except Exception as e:  # noqa: BLE001 - never fail the run on a status write
-            log.warning("DynamoDB status update failed: %s", e)
+        # a new or successful attempt makes an old error stale; a failed one an old score and report
+        stale = [k for k in ("uxScore", "reportKey") if k not in extra] if status == "FAILED" else ["error"]
+        for i, k in enumerate(stale):
+            names[f"#r{i}"] = k
+        if stale:
+            expression += " REMOVE " + ", ".join(f"#r{i}" for i in range(len(stale)))
+        tries = 1 if status == "RUNNING" else FINAL_WRITE_TRIES
+        for attempt in range(1, tries + 1):
+            try:
+                self.ddb.update_item(TableName=self.cfg.jobs_table,
+                                     Key={"jobId": {"S": self.cfg.job_id}, "SK": {"S": self.cfg.persona}},
+                                     UpdateExpression=expression,
+                                     ExpressionAttributeNames=names, ExpressionAttributeValues=values)
+                return
+            except Exception as e:  # noqa: BLE001 - reported at the end of the run
+                log.warning("DynamoDB status update failed (%s, try %d): %s", status, attempt, e)
+            if attempt == tries or time.monotonic() + attempt > self.retry_until:
+                break
+            time.sleep(attempt)
+        if status != "RUNNING":
+            self.final_status_lost = True

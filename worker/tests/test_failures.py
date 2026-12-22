@@ -107,11 +107,11 @@ def test_browser_start_error_writes_failed_report_and_status(env, aws, stub_url,
     assert _row(ddb, "job-b", "non_tech_user")["status"] == {"S": "FAILED"}
 
 
-def test_unusable_job_id_writes_nothing(env, aws, stub_url):
+def test_unusable_job_id_writes_only_the_status(env, aws, stub_url):
     s3, ddb = aws
-    with pytest.raises(ValueError, match="JOB_ID"):
-        run(Config(job_id="../x", url=stub_url, persona="non_tech_user"))
-    assert _keys(s3) == [] and ddb.scan(TableName=TABLE)["Items"] == []
+    assert run(Config(job_id="../x", url=stub_url, persona="non_tech_user"))["status"] == "FAILED"
+    assert _keys(s3) == [] and not list(env.rglob("*.json"))
+    assert _row(ddb, "../x", "non_tech_user")["status"] == {"S": "FAILED"}
 
 
 # ---------- E3: deadline ----------

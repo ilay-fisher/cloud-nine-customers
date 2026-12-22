@@ -8,7 +8,7 @@ import os
 import time
 
 from .llm import (LLM, MIN_CALL_S, STEP_TOOL, SUMMARY_TOOL, StepContext, normalize_step, system_prompt,
-                  user_prompt, wall_clock)
+                  api_key, user_prompt, wall_clock)
 
 API_URL = "https://api.anthropic.com"  # fixed: the key must not follow a stray ANTHROPIC_BASE_URL
 MAX_TOKENS = 4000        # thinking is on by default and counts toward this
@@ -57,9 +57,7 @@ class AnthropicLLM(LLM):
         super().__init__()
         self.model = model
         self.summary_model = summary_model or model
-        key = os.environ.get("ANTHROPIC_API_KEY")
-        if not key:
-            raise RuntimeError("ANTHROPIC_API_KEY is not set")
+        key = api_key("ANTHROPIC_API_KEY")
         import anthropic
         http = anthropic.DefaultHttpxClient(event_hooks={"response": [_cap_retry_wait]},
                                             **({"transport": TRANSPORT} if TRANSPORT else {}))

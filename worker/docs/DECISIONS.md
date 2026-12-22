@@ -35,3 +35,6 @@
 | 2026-12-22 | The LLM deadline is wall-clock: each provider call runs in a daemon thread that is abandoned at the deadline; Playwright stays on the main thread | socket timeouts are per read, a trickling reply ran far past the budget | done |
 | 2026-12-22 | Any unexpected error ends as `FAILED` with `error` on the row, even if the report cannot be written | a row must not stay `RUNNING` | done |
 | 2026-12-22 | `OUTPUT_DIR` and `LLM_PROVIDER` are commented out in `.env.example` | with `docker run --env-file` they replaced the image's `/tmp/out` and provider | done |
+| 2026-12-22 | The final status write is tried 3 times; if it still fails the process exits 1 (report stays uploaded) | a silent miss left the row `RUNNING` with exit 0 | done |
+| 2026-12-22 | `MAX_RUNTIME_SECONDS` >= 30, step delay >= 2 s unless the provider is mock (handoff included), no decision means `FAILED` | 0 steps scored 75; the delay is a course safety rule | done |
+| 2026-12-22 | A model action that is not an object, or click/type/select without `elementId`, is an LLM error | it must not reach the report as a valid action | done |

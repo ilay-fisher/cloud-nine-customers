@@ -44,7 +44,7 @@ Partition key `jobId` (S), sort key `SK` (S) = the persona id. **Please confirm 
 | `status` | S | `RUNNING`, then `COMPLETED` or `FAILED` |
 | `updatedAt` | N | every write, epoch seconds |
 | `uxScore` | N | at the end, 0-100 |
-| `reportKey` | S | at the end; missing if the upload failed |
+| `reportKey` | S | at the end; missing if the upload failed (a `FAILED` write removes an older one, and `uxScore`) |
 | `error` | S | only on `FAILED`, one line; removed on a new run |
 
 The worker uses `UpdateItem`, so your own attributes on the row are kept. It never touches the `metadata` row: the API or
@@ -63,6 +63,8 @@ A killed or timed-out container cannot write `FAILED`. Add a `Catch` in Step Fun
   **Execution role:** pull from ECR, write logs, read the secret. Check that LabRole can do all of these.
 - **Logs:** stdout, `awslogs` driver.
 - **Exit codes:** `0` = `COMPLETED`, also when the persona did not reach its goal. Anything else = failed.
+  Exit `1` also means: the run finished and uploaded its report, but the final status could not be written
+  to DynamoDB, so the row may still say `RUNNING`. The Step Functions `Catch` must mark it failed.
 
 ## 5. Step Functions timeout: change 180 s
 

@@ -6,7 +6,7 @@ import logging
 import os
 import sys
 
-from ux_agent.agent import run
+from ux_agent.agent import StatusNotRecorded, run
 from ux_agent.config import Config
 
 
@@ -16,7 +16,7 @@ def main() -> int:
                       ("--viewport", "VIEWPORT"), ("--llm", "LLM_PROVIDER"), ("--max-steps", "MAX_STEPS"),
                       ("--out", "OUTPUT_DIR")]:
         p.add_argument(flag, dest=env)
-    p.add_argument("--fast", action="store_true", help="no sleep between steps (local tests on your own stub only)")
+    p.add_argument("--fast", action="store_true", help="no sleep between steps (mock provider only, on your own stub)")
     p.add_argument("--headed", action="store_true", help="show the browser window")
     args = p.parse_args()
     for env, val in vars(args).items():
@@ -27,9 +27,14 @@ def main() -> int:
     if args.headed:
         os.environ["HEADLESS"] = "0"
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    report = run(Config())
+    recorded = True
+    try:
+        report = run(Config())
+    except StatusNotRecorded as e:
+        report, recorded = e.report, False
+        logging.error("%s: exit 1 so the caller treats the run as failed", e)
     print(json.dumps({k: report[k] for k in ("jobId", "personaId", "status", "uxScore", "summary")}, ensure_ascii=False))
-    return 0 if report["status"] == "COMPLETED" else 1
+    return 0 if recorded and report["status"] == "COMPLETED" else 1
 
 
 if __name__ == "__main__":
