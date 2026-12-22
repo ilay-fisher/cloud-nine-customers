@@ -3,6 +3,7 @@ import json
 import os
 
 import boto3
+import pytest
 from conftest import BUCKET, TABLE
 
 from ux_agent.agent import run
