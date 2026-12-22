@@ -49,7 +49,9 @@ CHILD = """
 import sys
 sys.path.insert(0, {root!r})
 import run as cli
-from ux_agent import agent, anthropic_llm, llm
+from ux_agent import agent, anthropic_llm, config, llm
+config.MIN_RUNTIME_S = 1
+config.MIN_STEP_DELAY_S = 0
 llm.MIN_CALL_S = agent.MIN_CALL_S = 1
 anthropic_llm.MIN_CALL_S = 1
 llm.GeminiLLM.BASE = {server!r} + "/v1beta"

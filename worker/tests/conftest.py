@@ -12,6 +12,8 @@ from moto import mock_aws
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from ux_agent import config  # noqa: E402
+
 BUCKET, TABLE = "ux-reports-test", "JobsTable"
 
 
@@ -23,6 +25,12 @@ def stub_url():
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{srv.server_address[1]}/index.html"
     srv.shutdown()
+
+
+@pytest.fixture(autouse=True)
+def no_delay_rule(monkeypatch):
+    """Tests run real providers against fakes with zero step delay; the 2 s rule has its own test."""
+    monkeypatch.setattr(config, "MIN_STEP_DELAY_S", 0, raising=False)
 
 
 @pytest.fixture

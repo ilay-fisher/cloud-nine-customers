@@ -6,7 +6,7 @@ import boto3
 import pytest
 from conftest import BUCKET, TABLE
 
-from ux_agent.agent import run
+from ux_agent.agent import StatusNotRecorded, run
 from ux_agent.config import Config
 from ux_agent.storage import Storage
 
@@ -64,10 +64,14 @@ def test_status_writes_keep_other_attributes(aws):
 
 
 def test_failing_status_write_never_stops_the_run(aws, stub_url, monkeypatch):
+    """The run and the upload complete; the lost final status is reported at the end."""
     s3, _ = aws
     monkeypatch.setenv("JOBS_TABLE", "no-such-table")
     cfg = Config(job_id="job-nt", url=stub_url, persona="non_tech_user", max_steps=2)
-    assert run(cfg)["status"] == "COMPLETED"
+    monkeypatch.setattr("ux_agent.storage.time.sleep", lambda s: None)
+    with pytest.raises(StatusNotRecorded) as lost:
+        run(cfg)
+    assert lost.value.report["status"] == "COMPLETED"
     assert f"{cfg.report_prefix}/report.json" in _keys(s3)
 
 
