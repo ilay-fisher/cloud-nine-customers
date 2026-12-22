@@ -60,3 +60,25 @@ def test_a_product_card_is_never_the_add_button():
 def test_keywords_match_whole_words():
     llm = MockLLM()
     assert play(llm, ("/", "x", [el(5, "button", "מדריך התקנה"), el(6, "button", "קנה עכשיו")]), 1)[1] == "קנה עכשיו"
+
+
+def at(i, tag, text, y, href=None):
+    return {**el(i, tag, text, href), "bbox": [10, y, 100, 30]}
+
+
+def test_cart_page_that_opens_scrolled_down_is_searched_upwards():
+    llm = MockLLM()
+    llm.added = True
+    footer = [at(1, "a", "סל (1)", 0, "/cart"), at(20, "a", "אפשרויות תשלום", 400, "#payment")]
+    screen = ("/cart", "CloudShop - סל קניות", footer)
+    first = play(llm, screen, 4)[2]["action"]
+    assert (first["type"], first["value"]) == ("scroll", "up")  # not the link to the cart we are on
+
+
+def test_scrolling_turns_around_when_it_makes_no_progress():
+    llm = MockLLM()
+    screen = ("/x", "x", [at(1, "a", "nothing to do here", 50, "/about")])
+    directions = [play(llm, screen, n)[2]["action"]["value"] for n in (1, 2, 3)]
+    assert directions == ["down", "up", "down"]
+    moved = ("/x", "x", [at(1, "a", "nothing to do here", 300, "/about")])
+    assert play(llm, moved, 4)[2]["action"]["value"] == "down"

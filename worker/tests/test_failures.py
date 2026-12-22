@@ -300,3 +300,11 @@ def test_crash_after_some_steps_still_gives_the_generic_summary(env, stub_url, m
     report = run(Config(job_id="t-late", url=stub_url, persona="non_tech_user", goal="Buy a cable"))
     assert report["status"] == "FAILED" and len(report["steps"]) == 1
     assert report["summary"] == failure_summary("en")
+
+
+@pytest.mark.parametrize("name", ["MAX_STEPS", "MAX_RUNTIME_SECONDS", "STEP_DELAY_MIN", "IMAGE_MAX_WIDTH",
+                                  "HANDOFF_TIMEOUT_SECONDS"])
+def test_non_numeric_setting_fails_like_other_bad_settings(env, aws, stub_url, monkeypatch, name):
+    monkeypatch.setenv(name, "abc")
+    report = run(Config(job_id="job-n", url=stub_url, persona="non_tech_user"))
+    assert name in _assert_failed(env, aws, "job-n", "non_tech_user", report)

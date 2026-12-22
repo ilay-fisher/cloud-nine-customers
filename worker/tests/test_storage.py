@@ -82,3 +82,16 @@ def test_full_mock_run_uploads_everything_the_report_points_to(aws, stub_url):
     row = _row(ddb, "job-full", "impatient_mobile_shopper")
     assert row["status"] == {"S": "COMPLETED"} and row["uxScore"] == {"N": str(report["uxScore"])}
     assert row["reportKey"] == {"S": f"{cfg.report_prefix}/report.json"}
+
+
+@pytest.mark.parametrize("status", ["RUNNING", "COMPLETED"])
+def test_a_new_attempt_removes_the_old_error(aws, status):
+    _, ddb = aws
+    ddb.put_item(TableName=TABLE, Item={"jobId": {"S": "job-r"}, "SK": {"S": "non_tech_user"},
+                                        "url": {"S": "https://shop/"}})
+    st = Storage(Config(job_id="job-r", persona="non_tech_user"))
+    st.set_status("FAILED", error="crash: OSError: x")
+    assert _row(ddb, "job-r", "non_tech_user")["error"] == {"S": "crash: OSError: x"}
+    st.set_status(status)
+    row = _row(ddb, "job-r", "non_tech_user")
+    assert "error" not in row and row["status"] == {"S": status} and row["url"] == {"S": "https://shop/"}

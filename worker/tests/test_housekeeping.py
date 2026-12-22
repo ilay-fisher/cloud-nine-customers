@@ -25,3 +25,8 @@ def test_every_setting_is_listed_and_no_secret_has_a_value():
 def test_local_virtualenv_is_ignored():
     for name in (".gitignore", ".dockerignore"):
         assert ".venv/" in (ROOT / name).read_text().split()
+
+
+def test_claude_sdk_is_pinned_to_the_tested_version():
+    lines = (ROOT / "requirements.txt").read_text().split("\n")
+    assert any(re.match(r"anthropic==2\.25\.0\b", ln) for ln in lines)
