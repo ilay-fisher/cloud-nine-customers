@@ -29,10 +29,14 @@ def format_elements(elements: list[dict], max_elements: int = 60, max_text: int 
     for e in elements[:max_elements]:
         kind = e["tag"] + (f":{e['type']}" if e.get("type") and e["tag"] == "input" else "")
         line = f"[{e['id']}] {kind}"
-        if e.get("text"):
-            line += f' "{_short(e["text"], max_text)}"'
+        shown = _short(e.get("text"), max_text)
+        if shown:
+            line += f' "{shown}"'
         elif e.get("href"):
             line += f" href={_short(e['href'], 40)}"
+        lost = [p for p in e.get("prices") or [] if p not in shown]
+        if lost:
+            line += f" [price {', '.join(lost)}]"
         if e.get("hints"):
             line += f" ({', '.join(e['hints'])})"
         lines.append(line)

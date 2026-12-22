@@ -51,7 +51,7 @@ def test_price_formats_on_either_side(price):
 
 
 def test_short_label_does_not_repeat_the_price():
-    out = format_elements(elements_of("<button>תה 12 ₪</button>"))
+    out = format_elements(elements_of('<button style="height:40px">תה 12 ₪</button>'))
     assert out == '[1] button "תה 12 ₪"'
 
 

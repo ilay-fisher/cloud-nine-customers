@@ -66,6 +66,17 @@
     return t.slice(0, 80);
   };
 
+  // Product cards put the price after name, rating and description, so truncating the label loses
+  // it. Prices are read from the whole text and returned separately (at most two: before/after sale).
+  const NUM = '\\d+(?:[.,]\\d{3})*(?:[.,]\\d{1,2})?';
+  const CUR = '(?:₪|ש["״]ח|\\$|€)';
+  const GAP = '[\\s\\u200e\\u200f]*';
+  const PRICE = new RegExp(CUR + GAP + NUM + '|' + NUM + GAP + CUR, 'g');
+  const pricesOf = (el) => {
+    const text = (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ');
+    return [...new Set(text.match(PRICE) || [])].slice(0, 2);
+  };
+
   // UX hints the model cannot reliably see in a small JPEG.
   const rgb = (c) => { const m = c.match(/[\d.]+/g); return m ? m.map(Number) : [0, 0, 0, 1]; };
   const lum = ([r, g, b]) => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
@@ -111,6 +122,7 @@
       type: el.getAttribute('type') || null,
       role: el.getAttribute('role') || null,
       text: label(el),
+      prices: pricesOf(el),
       href: el.getAttribute('href') || null,
       bbox: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)],
       hints: hintsFor(el, r)
