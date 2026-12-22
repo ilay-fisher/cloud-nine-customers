@@ -69,3 +69,16 @@ def validate_report(r: dict) -> list[str]:
             if not isinstance(s.get(k), str):
                 errs.append(f"step {i}: {k} not a string")
     return errs
+
+
+def merge_critiques(steps: list[dict], critiques: list[dict]) -> None:
+    """Apply the summary model's corrections to contract steps, in place. Unknown steps / bad values are ignored."""
+    by_n = {s["stepNumber"]: s for s in steps}
+    for c in critiques or []:
+        s = by_n.get(c.get("stepNumber"))
+        if not s or c.get("frictionSeverity") not in SEVERITY_PENALTY:
+            continue
+        s["frictionSeverity"] = c["frictionSeverity"]
+        for k in ("issueDescription", "recommendation"):
+            if isinstance(c.get(k), str):
+                s[k] = c[k]

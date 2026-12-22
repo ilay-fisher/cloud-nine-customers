@@ -16,7 +16,7 @@ cd demo_stub && python -m http.server 8000
 # terminal 2: one persona run with the free mock LLM
 python run.py --persona non_tech_user --url http://localhost:8000/index.html
 python run.py --persona impatient_mobile_shopper --viewport mobile --headed   # watch it
-pytest -q                                   # 16 tests incl. full desktop + mobile runs
+pytest -q                                   # 30 tests incl. full desktop + mobile runs
 ```
 Output: `out/reports/{jobId}/{personaId}/` → `step_N.png`, `session.webm`, `report.json`, `debug.json`
 (same keys as in S3, so the cloud upload is a 1:1 copy).
@@ -45,6 +45,7 @@ New behaviour gets a failing test first (commit "tests ... (red)"), then the cod
 | `ux_agent/browser.py` | Playwright: viewports, video, screenshots, actions, host allow-list |
 | `ux_agent/som.js` | Set-of-Mark: finds clickables, draws numbered boxes, returns id → selector map |
 | `ux_agent/personas.py` | 4 fixed personas |
+| `ux_agent/observation.py` | what the model sees: 768px JPEG, compact element list with UX hints, trimmed history |
 | `ux_agent/llm.py` | prompts, JSON schemas, providers: mock (default), handoff (file-based, Claude as brain), Gemini, OpenAI-compatible, Bedrock |
 | `ux_agent/loop_guard.py` | stops on repeats, A-B-A-B oscillation, no progress, 3 errors in a row |
 | `ux_agent/agent.py` | the loop |

@@ -21,3 +21,9 @@
 | 2026-12-13 | Test-first workflow: failing test commit, then implementation commit | ilay's rule | in use |
 | 2026-12-13 | `handoff` LLM provider: Claude writes each step decision to a file until there is an API key; local only, raise `MAX_RUNTIME_SECONDS` when using it | ilay: "you are the reasoning for now, API later" | done |
 | 2026-12-13 | Monorepo `cloud-nine-customers` (private) with worker/, infra-backend/, frontend/, demo-site/ + CI running worker tests | ilay; Tal should be an owner → GitHub org suggested | waiting on repo creation |
+| 2026-12-13 | Model sees a **768px JPEG** (q70) of the marked screenshot; report keeps the full PNG | image cost grows with resolution; visual issues (pale button) still need pixels | done, ilay approved |
+| 2026-12-13 | Element list = one short line per element + **UX hints from computed styles** (low-contrast <3:1, tiny-text <12px, small-target <24px, partly-offscreen); no raw HTML | HTML is thousands of tokens; hints catch what a small JPEG blurs | done |
+| 2026-12-13 | History: last 4 steps in detail (thought ≤100 chars), older steps collapsed to one line | prompt stays flat as steps grow | done |
+| 2026-12-13 | `OBSERVATION_MODE=text` option: no screenshot at all | cheapest; loses purely visual issues, so `hybrid` stays default | done |
+| 2026-12-13 | Two tiers: `GEMINI_MODEL` (cheap, every step) + `GEMINI_SUMMARY_MODEL` (stronger, once): summary model re-checks up to `SUMMARY_IMAGES`=4 flagged screenshots and can correct step friction via `stepCritiques` | quality where it matters, cheap where it repeats | done |
+| 2026-12-13 | Token usage per run in `debug.json` (`usage`, `observation`) | measure real cost once a key exists | done |

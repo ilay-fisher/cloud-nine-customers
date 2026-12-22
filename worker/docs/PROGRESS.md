@@ -30,3 +30,9 @@
 - `demoblaze-002`, Claude as brain: non_tech_user desktop reached checkout in 5 steps (uxScore 77); impatient_mobile_shopper mobile in 7 steps (uxScore 40). Run with `MAX_RUNTIME_SECONDS=1800` because think time counts.
 - Bug found and fixed test-first: SoM gave the Name box the label "Total: 360" because demoblaze has two `<label for="name">`. Now the label next to (or wrapping) the field wins. Checked live on demoblaze: Name, Country, City, Credit card, Month, Year.
 - Results on the status page (#real); raw files in project files `part1-worker/demo/demoblaze*/`. 24 tests passing.
+
+## 2026-12-13: token-saving observation (branch `feat/token-saving-observation`)
+- Tests first (14 new, red commit), then implementation. 30 tests passing.
+- Measured on the stub (step 8 with 7 steps of history): prompt text 1,820 → 1,345 chars (−26%);
+  desktop image 1280×800 PNG 31 KB → 768×480 JPEG 12.6 KB (−64% pixels, −60% bytes). Mobile stays 390 px wide.
+- Real token savings not measured yet (needs a Gemini key); `debug.json` now logs `usage` per run.

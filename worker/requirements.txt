@@ -1,2 +1,3 @@
 playwright==1.63.0   # keep equal to the Docker base image tag
 boto3>=1.34
+pillow>=10          # downscale screenshots to JPEG before sending them to the model
