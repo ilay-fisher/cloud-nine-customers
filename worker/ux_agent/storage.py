@@ -8,6 +8,8 @@ import mimetypes
 import time
 from pathlib import Path
 
+from .redact import redact
+
 log = logging.getLogger(__name__)
 FINAL_WRITE_TRIES = 3
 mimetypes.add_type("video/webm", ".webm")
@@ -80,7 +82,7 @@ class Storage:
                                      ExpressionAttributeNames=names, ExpressionAttributeValues=values)
                 return
             except Exception as e:  # noqa: BLE001 - reported at the end of the run
-                log.warning("DynamoDB status update failed (%s, try %d): %s", status, attempt, e)
+                log.warning("DynamoDB status update failed (%s, try %d): %s", status, attempt, redact(str(e)))
             if attempt == tries or time.monotonic() + attempt > self.retry_until:
                 break
             time.sleep(attempt)

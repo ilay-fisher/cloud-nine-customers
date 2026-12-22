@@ -5,9 +5,11 @@ import json
 import logging
 import os
 import sys
+import traceback
 
 from ux_agent.agent import StatusNotRecorded, run
 from ux_agent.config import Config
+from ux_agent.redact import redact
 
 
 def main() -> int:
@@ -33,6 +35,9 @@ def main() -> int:
     except StatusNotRecorded as e:
         report, recorded = e.report, False
         logging.error("%s: exit 1 so the caller treats the run as failed", e)
+    except Exception:  # noqa: BLE001 - an uncaught traceback would print secrets as they are
+        logging.error("run failed\n%s", redact(traceback.format_exc()))
+        return 1
     print(json.dumps({k: report[k] for k in ("jobId", "personaId", "status", "uxScore", "summary")}, ensure_ascii=False))
     return 0 if recorded and report["status"] == "COMPLETED" else 1
 

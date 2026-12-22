@@ -3,12 +3,10 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import random
-import re
 import time
 import traceback
-from urllib.parse import quote, quote_plus, urlparse
+from urllib.parse import urlparse
 
 from .browser import ActionError, BrowserSession
 from .config import Config
@@ -16,6 +14,8 @@ from .llm import MIN_CALL_S, StepContext, make_llm, user_prompt
 from .loop_guard import LoopGuard
 from .observation import prepare_image
 from .personas import get_persona
+from .redact import redact as _redact
+from .redact import short_error as _short_error
 from .report import (blended_score, build_report, contract_step, failure_summary, formula_score,
                      merge_critiques, no_summary, validate_report)
 from .storage import Storage
@@ -43,28 +43,6 @@ class StatusNotRecorded(RuntimeError):
     def __init__(self, report: dict):
         super().__init__("final status not written to the jobs table")
         self.report = report
-
-
-def _redact(text: str) -> str:
-    """Removes secret env values from text that goes to logs or debug.json."""
-    forms = set()
-    for name, value in os.environ.items():
-        if value and len(value) > 7 and name.endswith(("_API_KEY", "_TOKEN", "_SECRET_ACCESS_KEY")):
-            for v in (value, value.strip()):  # as set, as sent, and as error messages may escape it
-                forms |= {v, repr(v)[1:-1], repr(v.encode("utf-8", "replace"))[2:-1],
-                          quote(v, safe=""), quote_plus(v)}
-    for form in sorted(forms, key=len, reverse=True):
-        if len(form) > 7:
-            text = text.replace(form, "***")
-    return text
-
-
-def _short_error(e: Exception) -> str:
-    """One line for the final log, debug stopReason and the DynamoDB `error` attribute: type plus
-    first message line, at most 200 characters, without secrets or local paths."""
-    first = (_redact(str(e)).strip().splitlines() or [""])[0]  # redact first: a key may hold a newline
-    first = re.sub(r"(?<![\w:/.])/(?:[^/\s'\"]+/)+[^/\s'\"]*", "<path>", first)
-    return f"{type(e).__name__}: {first}"[:200]
 
 
 def _write_json(storage: Storage, key: str, data: dict) -> None:
@@ -219,9 +197,9 @@ def _run(cfg: Config, storage: Storage) -> dict:
             try:
                 d["result"] = session.perform(action)
             except ActionError as e:
-                ok, d["result"] = False, f"failed: {e}"
+                ok, d["result"] = False, f"failed: {_redact(str(e))}"
             except Exception as e:  # noqa: BLE001 - Playwright timeouts etc.
-                ok, d["result"] = False, f"failed: {type(e).__name__}: {str(e).splitlines()[0][:150]}"
+                ok, d["result"] = False, f"failed: {_short_error(e)}"
             decisions.append(d)
 
             reason = guard.observe(state, action, ok)
@@ -238,7 +216,7 @@ def _run(cfg: Config, storage: Storage) -> dict:
         try:
             video_ok = session.close(storage.local_path(f"{prefix}/session.webm")) is not None
         except Exception:  # noqa: BLE001
-            log.exception("closing browser failed")
+            log.error("closing browser failed\n%s", _redact(traceback.format_exc()))
         tmp = storage.local_root / prefix / "_video_tmp"
         if tmp.exists():
             for f in tmp.iterdir():

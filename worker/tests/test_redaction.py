@@ -3,6 +3,7 @@ reach any log or file. Local dead endpoint and dummy values only."""
 import logging
 import sys
 
+import boto3
 import pytest
 
 import run as cli
@@ -26,6 +27,7 @@ def cli_env(env, stub_url, monkeypatch):
 
 @pytest.mark.parametrize("token", [TOKEN + "\n", TOKEN[:19] + "\n" + TOKEN[19:]])
 def test_session_token_never_reaches_logs_or_files(cli_env, monkeypatch, caplog, capsys, token):
+    monkeypatch.setattr(boto3, "DEFAULT_SESSION", None)  # it caches credentials across tests
     caplog.set_level(logging.INFO)
     for name, value in {"AWS_ACCESS_KEY_ID": "testing", "AWS_SECRET_ACCESS_KEY": "testing",
                         "AWS_SESSION_TOKEN": token, "AWS_REGION": "us-east-1",
