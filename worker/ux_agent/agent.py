@@ -9,21 +9,70 @@ from urllib.parse import urlparse
 
 from .browser import ActionError, BrowserSession
 from .config import Config
-from .llm import StepContext, make_llm, user_prompt
+from .llm import MIN_CALL_S, StepContext, make_llm, user_prompt
 from .loop_guard import LoopGuard
 from .observation import prepare_image
 from .personas import get_persona
-from .report import blended_score, build_report, contract_step, formula_score, merge_critiques, validate_report
+from .report import (blended_score, build_report, contract_step, failure_summary, formula_score,
+                     merge_critiques, validate_report)
 from .storage import Storage
 
 log = logging.getLogger(__name__)
 
+# Runtime budget. ECS/Step Functions kills the task at 180 s; with the default MAX_RUNTIME_SECONDS=150:
+#   0 .. 125 s  steps. No LLM request or retry may run past 125 s (150 - SUMMARY_RESERVE_S), and no new
+#               step starts after 120 s (125 - MIN_CALL_S).
+#   .. 150 s    summary. Its requests and retries end by 150 s; skipped if less than MIN_CALL_S is left.
+#               Browser work of the last step can overrun 125 s (click 10 s + settle 3 s + go back 10 s
+#               + sleep 3 s = 151 s worst case); that only shortens or skips the summary.
+#   150 .. 180  close the browser (video), write and upload the report, final status. 29-30 s margin.
+# Container start-up time is not covered here.
+SUMMARY_RESERVE_S = 25
+
+
+def _short_error(e: Exception) -> str:
+    """For the DynamoDB `error` attribute. Only our own setup messages are included; other
+    exception texts may hold paths or request data."""
+    name = type(e).__name__
+    return f"{name}: {str(e)[:200]}" if type(e) in (ValueError, RuntimeError) else name
+
+
+def _write_json(storage: Storage, key: str, data: dict) -> None:
+    storage.local_path(key).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _publish(cfg: Config, storage: Storage, report: dict, debug: dict, error: str | None = None) -> dict:
+    """Writes report.json + debug.json, uploads them and records the final status."""
+    prefix = cfg.report_prefix
+    _write_json(storage, f"{prefix}/report.json", report)
+    _write_json(storage, f"{prefix}/debug.json", debug)
+    try:
+        storage.upload_prefix(prefix)
+    except Exception as e:  # noqa: BLE001
+        log.exception("upload failed")
+        report.update(status="FAILED", uxScore=0)
+        _write_json(storage, f"{prefix}/report.json", report)
+        storage.set_status("FAILED", error=f"upload failed: {type(e).__name__}")  # no reportKey: it is not there
+        return report
+    extra = {"error": error or "run failed, see debug.json"} if report["status"] == "FAILED" else {}
+    storage.set_status(report["status"], uxScore=report["uxScore"], reportKey=f"{prefix}/report.json", **extra)
+    return report
+
 
 def run(cfg: Config) -> dict:
-    cfg.validate()
-    persona = get_persona(cfg.persona)
-    llm = make_llm(cfg)
+    """One persona run. Returns the report; raises only if job id / persona cannot be used as keys."""
     storage = Storage(cfg)
+    try:
+        cfg.validate()
+        persona = get_persona(cfg.persona)
+        llm = make_llm(cfg)
+    except Exception as e:  # noqa: BLE001 - bad config, missing API key
+        if not cfg.ids_usable:
+            raise
+        log.error("setup failed: %s", e)
+        report = build_report(cfg.job_id, cfg.persona, "FAILED", 0, failure_summary(cfg.resolved_language),
+                              [], video_available=False)
+        return _publish(cfg, storage, report, {"stopReason": f"setup failed: {_short_error(e)}"}, _short_error(e))
     prefix = cfg.report_prefix
     lang = cfg.resolved_language
     allowed = {h.strip() for h in cfg.allowed_hosts.split(",") if h.strip()} or {urlparse(cfg.url).hostname}
@@ -31,6 +80,9 @@ def run(cfg: Config) -> dict:
     log.info("job=%s persona=%s viewport=%s llm=%s url=%s", cfg.job_id, persona.id, cfg.viewport, llm.name, cfg.url)
     storage.set_status("RUNNING")
     t0 = time.monotonic()
+    summary_deadline = t0 + cfg.max_runtime_s
+    step_deadline = summary_deadline - min(SUMMARY_RESERVE_S, cfg.max_runtime_s // 4)
+    llm.deadline = step_deadline
     guard = LoopGuard(cfg.loop_repeat_limit)
     decisions: list[dict] = []  # internal records (contract fields + result/url/elements)
     stop_reason, goal_achieved, status = "max steps reached", False, "COMPLETED"
@@ -45,7 +97,7 @@ def run(cfg: Config) -> dict:
         session.__enter__()
         session.goto(cfg.url)
         for n in range(1, cfg.max_steps + 1):
-            if time.monotonic() - t0 > cfg.max_runtime_s:
+            if time.monotonic() > step_deadline - MIN_CALL_S:
                 stop_reason = f"runtime budget {cfg.max_runtime_s}s used up"
                 break
             shot = storage.local_path(f"{prefix}/step_{n}.png")
@@ -117,12 +169,16 @@ def run(cfg: Config) -> dict:
     flagged = [st["stepNumber"] for st in steps if st["frictionSeverity"] != "LOW"] or [st["stepNumber"] for st in steps]
     review = [] if cfg.observation_mode == "text" else \
         [(n, *sent_images[n]) for n in flagged[-cfg.summary_images:] if n in sent_images] if cfg.summary_images else []
-    try:
-        s = llm.summarize(persona, cfg.goal, lang, steps, goal_achieved, images=review) if steps \
-            else {"summary": stop_reason, "uxScore": None, "stepCritiques": []}
-    except Exception as e:  # noqa: BLE001
-        log.warning("summary call failed: %s", e)
-        s = {"summary": stop_reason, "uxScore": None, "stepCritiques": []}
+    s = {"summary": stop_reason, "uxScore": None, "stepCritiques": []}
+    llm.deadline = summary_deadline
+    if steps and summary_deadline - time.monotonic() >= MIN_CALL_S:
+        try:
+            s = llm.summarize(persona, cfg.goal, lang, steps, goal_achieved, images=review)
+        except Exception as e:  # noqa: BLE001
+            log.warning("summary call failed: %s", e)
+    elif steps:
+        log.warning("runtime budget used up: skipping the LLM summary")
+        stop_reason += "; summary skipped, runtime budget used up"
     merge_critiques(steps, s.get("stepCritiques"))
     f_score = formula_score(steps, goal_achieved)  # after corrections
     ux = blended_score(f_score, s["uxScore"]) if status == "COMPLETED" else 0
@@ -132,14 +188,11 @@ def run(cfg: Config) -> dict:
     if problems:
         log.warning("report contract problems: %s", problems)
 
-    storage.local_path(f"{prefix}/report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     debug = {"stopReason": stop_reason, "goalAchieved": goal_achieved, "formulaScore": f_score,
              "llmScore": s["uxScore"], "llm": llm.name, "durationSec": round(time.monotonic() - t0, 1),
              "observation": {**obs, "summaryImages": len(review)}, "usage": llm.usage,
              "steps": [{k: d.get(k) for k in ("stepNumber", "url", "state", "result")} for d in decisions]}
-    storage.local_path(f"{prefix}/debug.json").write_text(json.dumps(debug, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    storage.upload_prefix(prefix)
-    storage.set_status(status, uxScore=ux, reportKey=f"{prefix}/report.json")
-    log.info("done: status=%s uxScore=%s stop=%s (%.1fs)", status, ux, stop_reason, debug["durationSec"])
+    report = _publish(cfg, storage, report, debug)
+    log.info("done: status=%s uxScore=%s stop=%s (%.1fs)", report["status"], report["uxScore"], stop_reason,
+             debug["durationSec"])
     return report

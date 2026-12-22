@@ -4,6 +4,12 @@ from __future__ import annotations
 SEVERITY_PENALTY = {"HIGH": 15, "MEDIUM": 7, "LOW": 2}
 
 
+def failure_summary(language: str) -> str:
+    """Report text for a run that could not complete. Details stay in the logs and debug.json."""
+    return ("הבדיקה לא הושלמה בגלל תקלה טכנית." if language == "he"
+            else "The test could not be completed because of a technical error.")
+
+
 def formula_score(steps: list[dict], goal_achieved: bool) -> int:
     """Explainable score: 100 minus friction penalties, minus 25 if the goal was not reached."""
     score = 100 - sum(SEVERITY_PENALTY.get(s["frictionSeverity"], 0) for s in steps)

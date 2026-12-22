@@ -159,11 +159,34 @@ def _clamp_score(v) -> int:
         return 50
 
 
+MIN_CALL_S = 5  # do not start a request that has less time than this
+
+
+class DeadlineExceeded(TimeoutError):
+    """The runtime budget leaves no time for another LLM request or retry."""
+
+
 class LLM:
     name = "base"
+    deadline: float | None = None  # time.monotonic() value set by the agent; no request may run past it
 
     def __init__(self):
         self.usage = {"calls": 0, "inputTokens": 0, "outputTokens": 0}
+
+    def _timeout(self, cap: float) -> float:
+        """Request timeout: the provider's own cap, shortened to the time left before the deadline."""
+        if self.deadline is None:
+            return cap
+        left = self.deadline - time.monotonic()
+        if left < MIN_CALL_S:
+            raise DeadlineExceeded("no time left for an LLM request")
+        return min(cap, left)
+
+    def _backoff(self, wait: float) -> None:
+        """Sleeps before a retry, unless the retry could not start before the deadline."""
+        if self.deadline is not None and wait + MIN_CALL_S > self.deadline - time.monotonic():
+            raise DeadlineExceeded("no time left to retry the LLM request")
+        time.sleep(wait)
 
     def _count(self, inp, out):
         self.usage["calls"] += 1
@@ -202,7 +225,8 @@ class BedrockLLM(LLM):
         from botocore.config import Config as BotoConfig
         self.model_id = model_id
         self.client = boto3.client("bedrock-runtime", region_name=region,
-                                   config=BotoConfig(retries={"max_attempts": 3, "mode": "adaptive"}, read_timeout=60))
+                                   config=BotoConfig(retries={"total_max_attempts": 1}, connect_timeout=3,
+                                                     read_timeout=20))
 
     def _call(self, system: str, content: list, tool: dict, model_id: str | None = None) -> dict:
         tool_config = {
@@ -213,6 +237,7 @@ class BedrockLLM(LLM):
         kwargs = dict(modelId=model_id or self.model_id, system=[{"text": system}],
                       messages=[{"role": "user", "content": content}],
                       inferenceConfig={"maxTokens": 1000, "temperature": 0.2}, toolConfig=tool_config)
+        self._timeout(20)  # raises if the deadline is too close
         try:
             resp = self.client.converse(**kwargs)
         except self.client.exceptions.ValidationException as e:
@@ -269,13 +294,15 @@ class OpenAICompatLLM(LLM):
                                      headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
         for attempt in range(3):
             try:
-                with urllib.request.urlopen(req, timeout=60) as r:
+                with urllib.request.urlopen(req, timeout=self._timeout(60)) as r:
                     data = json.loads(r.read())
                 break
+            except DeadlineExceeded:
+                raise
             except Exception:  # noqa: BLE001
                 if attempt == 2:
                     raise
-                time.sleep(2 ** attempt)
+                self._backoff(2 ** attempt)
         u = data.get("usage", {})
         self._count(u.get("prompt_tokens"), u.get("completion_tokens"))
         msg = data["choices"][0]["message"]
@@ -321,14 +348,14 @@ class GeminiLLM(LLM):
             headers={"x-goog-api-key": self.key, "Content-Type": "application/json"}, method="POST")
         for attempt in range(4):
             try:
-                with urllib.request.urlopen(req, timeout=60) as r:
+                with urllib.request.urlopen(req, timeout=self._timeout(60)) as r:
                     return json.loads(r.read())
             except urllib.error.HTTPError as e:
                 if e.code not in self.RETRY_CODES or attempt == 3:
                     raise
                 wait = 2 ** attempt * 2
                 log.warning("gemini HTTP %s, retry in %ss", e.code, wait)
-                time.sleep(wait)
+                self._backoff(wait)
         raise RuntimeError("unreachable")
 
     def _call(self, system: str, parts: list, tool: dict, model: str | None = None) -> dict:
@@ -460,14 +487,15 @@ class HandoffLLM(LLM):
         answer.unlink(missing_ok=True)
         (self.dir / f"{key}.prompt.txt").write_text(prompt, encoding="utf-8")
         log.info("handoff: waiting for %s", answer)
-        end = time.monotonic() + self.timeout_s
+        wait = self._timeout(self.timeout_s)
+        end = time.monotonic() + wait
         while time.monotonic() < end:
             if answer.exists():
                 out = json.loads(answer.read_text(encoding="utf-8"))
                 self._count(0, 0)  # no tokens to report, but the call happened
                 return out
             time.sleep(self.poll_s)
-        raise TimeoutError(f"no decision in {answer} after {self.timeout_s}s")
+        raise TimeoutError(f"no decision in {answer} after {wait:.0f}s")
 
     def decide(self, ctx: StepContext) -> dict:
         key = f"step_{ctx.step_number}"

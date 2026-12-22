@@ -21,6 +21,9 @@ def _env_float(name: str, default: float) -> float:
     return float(_env(name, str(default)))
 
 
+SAFE_ID = r"[A-Za-z0-9_\-]+"
+
+
 @dataclass
 class Config:
     # Job (matches the POST /jobs contract; one container = one persona)
@@ -68,6 +71,11 @@ class Config:
         return f"reports/{self.job_id}/{self.persona}"
 
     @property
+    def ids_usable(self) -> bool:
+        """True when job id and persona are safe to use in S3 keys and as the DynamoDB key."""
+        return all(re.fullmatch(SAFE_ID, v or "") for v in (self.job_id, self.persona))
+
+    @property
     def resolved_handoff_dir(self) -> str:
         return self.handoff_dir or os.path.join(self.output_dir, "handoff", self.job_id, self.persona)
 
@@ -86,5 +94,5 @@ class Config:
             raise ValueError("OBSERVATION_MODE must be hybrid or text")
         if self.viewport not in ("desktop", "mobile"):
             raise ValueError("VIEWPORT must be desktop or mobile")
-        if not re.fullmatch(r"[A-Za-z0-9_\-]+", self.job_id or ""):
+        if not re.fullmatch(SAFE_ID, self.job_id or ""):
             raise ValueError("JOB_ID may only contain letters, digits, _ and -")

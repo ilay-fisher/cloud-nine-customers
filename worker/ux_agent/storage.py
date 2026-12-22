@@ -19,10 +19,13 @@ class Storage:
         self.s3 = self.ddb = None
         if cfg.s3_bucket or cfg.jobs_table:
             import boto3
+            from botocore.config import Config as BotoConfig
+            # Short timeouts: these calls run after the runtime budget, inside the task timeout.
+            boto_cfg = BotoConfig(connect_timeout=3, read_timeout=8, retries={"total_max_attempts": 2})
             if cfg.s3_bucket:
-                self.s3 = boto3.client("s3", region_name=cfg.aws_region)
+                self.s3 = boto3.client("s3", region_name=cfg.aws_region, config=boto_cfg)
             if cfg.jobs_table:
-                self.ddb = boto3.client("dynamodb", region_name=cfg.aws_region)
+                self.ddb = boto3.client("dynamodb", region_name=cfg.aws_region, config=boto_cfg)
 
     def local_path(self, key: str) -> Path:
         p = self.local_root / key
@@ -30,11 +33,13 @@ class Storage:
         return p
 
     def upload_prefix(self, prefix: str) -> int:
-        """Uploads every local file under prefix to the same S3 key. Returns file count."""
+        """Uploads every local file under prefix to the same S3 key. Returns file count.
+        report.json goes last, so a reader never sees a report whose files are missing. Raises on failure."""
         if not self.s3:
             return 0
         n = 0
-        for f in sorted((self.local_root / prefix).rglob("*")):
+        files = (self.local_root / prefix).rglob("*")
+        for f in sorted(files, key=lambda p: (p.name == "report.json", p)):
             if f.is_file():
                 key = f.relative_to(self.local_root).as_posix()
                 ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
