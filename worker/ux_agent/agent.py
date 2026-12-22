@@ -26,10 +26,10 @@ log = logging.getLogger(__name__)
 #   0 .. 125 s  steps. No LLM request or retry may run past 125 s (150 - SUMMARY_RESERVE_S), and no new
 #               step starts after 120 s (125 - MIN_CALL_S).
 #   .. 150 s    summary. Its requests and retries end by 150 s; skipped if less than MIN_CALL_S is left.
-#               Browser work of the last step can overrun 125 s (click 10 s + settle 3 s + go back 10 s
-#               + sleep 3 s = 151 s worst case); that only shortens or skips the summary.
-#   150 .. 180  close the browser (video), write and upload the report, final status. 29-30 s margin.
-# Container start-up time is not covered here.
+#   150 .. 180  close the browser (video), write and upload the report, final status: 30 s.
+# Worst case: a decision arrives at 125 s and its action is slow (read href 10 s + click 5 s + settle 3 s
+# + go back 10 s + sleep 3 s), ending at 156 s. The summary is then skipped and 24 s remain.
+# Not bounded here: video flush and upload time, and container start-up.
 SUMMARY_RESERVE_S = 25
 
 
