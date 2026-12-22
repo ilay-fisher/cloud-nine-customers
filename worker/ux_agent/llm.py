@@ -373,7 +373,7 @@ class GeminiLLM(LLM):
         body = {
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": parts}],
-            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1000,
+            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 4000,  # thinking counts too
                                  "responseMimeType": "application/json", "responseJsonSchema": tool["schema"]},
         }
         try:
@@ -394,6 +394,8 @@ class GeminiLLM(LLM):
         cands = data.get("candidates") or []
         if not cands:
             raise ValueError(f"gemini returned no candidates: {data.get('promptFeedback')}")
+        if cands[0].get("finishReason") == "MAX_TOKENS":
+            raise RuntimeError("gemini reply cut off (finishReason MAX_TOKENS)")
         text = "".join(p.get("text", "") for p in cands[0].get("content", {}).get("parts", []))
         try:
             return json.loads(text)
