@@ -62,9 +62,12 @@ def _publish(cfg: Config, storage: Storage, report: dict, debug: dict, error: st
         storage.upload_prefix(prefix)
     except Exception as e:  # noqa: BLE001
         log.exception("upload failed")  # the only place this detail is logged
-        report.update(status="FAILED", uxScore=0)
+        reason = f"upload failed: {_short_error(e)}"[:200]
+        report.update(status="FAILED", uxScore=0, summary=failure_summary(cfg.resolved_language))
+        debug.update(stopReason=reason, errorDetail=_redact(traceback.format_exc()))
         _write_json(storage, f"{prefix}/report.json", report)
-        storage.set_status("FAILED", error=f"upload failed: {_short_error(e)}"[:200])  # no reportKey: it is not there
+        _write_json(storage, f"{prefix}/debug.json", debug)
+        storage.set_status("FAILED", error=reason)  # no reportKey: it is not there
         return report
     extra = {"error": error or "run failed, see debug.json"}  # one line if report["status"] == "FAILED" else {}
     storage.set_status(report["status"], uxScore=report["uxScore"], reportKey=f"{prefix}/report.json", **extra)
@@ -192,7 +195,9 @@ def run(cfg: Config) -> dict:
     fallback = failure_summary(lang) if status == "FAILED" else no_summary(lang)
     s = {"summary": fallback, "uxScore": None, "stepCritiques": []}
     llm.deadline = summary_deadline
-    if steps and summary_deadline - time.monotonic() >= MIN_CALL_S:
+    if status == "FAILED":
+        pass  # the report says the run failed; nothing to summarize
+    elif steps and summary_deadline - time.monotonic() >= MIN_CALL_S:
         try:
             s = llm.summarize(persona, cfg.goal, lang, steps, goal_achieved, images=review)
         except Exception as e:  # noqa: BLE001
