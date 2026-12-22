@@ -214,3 +214,42 @@ def test_handoff_wait_is_capped_by_the_deadline_but_not_by_the_default_budget(tm
     llm.deadline = c.now + 30
     with pytest.raises(TimeoutError, match="30"):
         llm._ask("step_2", "p")
+
+
+# ---------- LLM errors: nothing internal in the report ----------
+@pytest.mark.parametrize("goal,summary", [
+    ("Buy a cable", "The test could not be completed because of a technical error."),
+    ("קנה כבל", "הבדיקה לא הושלמה בגלל תקלה טכנית."),
+])
+def test_llm_error_text_stays_out_of_the_report(env, stub_url, monkeypatch, goal, summary):
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy-secret-value")
+
+    def boom(self, ctx):
+        raise RuntimeError("cannot read /Users/someone/private/file with dummy-secret-value")
+
+    monkeypatch.setattr(llm_mod.MockLLM, "decide", boom)
+    cfg = Config(job_id="t-err", url=stub_url, persona="non_tech_user", goal=goal)
+    report = run(cfg)
+    assert report["status"] == "FAILED" and report["summary"] == summary
+    debug = (env / cfg.report_prefix / "debug.json").read_text()
+    assert "/Users/someone/private/file" in debug and "dummy-secret-value" not in debug
+
+
+def test_failed_summary_call_does_not_expose_the_error(env, stub_url, monkeypatch):
+    real = llm_mod.MockLLM.decide
+    seen = []
+
+    def second_call_fails(self, ctx):
+        seen.append(1)
+        if len(seen) > 1:
+            raise TimeoutError("no decision in /Users/someone/step_2.decision.json")
+        return real(self, ctx)
+
+    def no_summary(self, *a, **k):
+        raise RuntimeError("/Users/someone/x")
+
+    monkeypatch.setattr(llm_mod.MockLLM, "decide", second_call_fails)
+    monkeypatch.setattr(llm_mod.MockLLM, "summarize", no_summary)
+    report = run(Config(job_id="t-err2", url=stub_url, persona="non_tech_user", goal="Buy a cable"))
+    assert report["status"] == "COMPLETED" and "/Users" not in report["summary"]
+    assert report["summary"] == "No summary was generated for this run."

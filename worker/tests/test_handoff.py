@@ -138,6 +138,49 @@ def test_full_run_with_handoff(env, stub_url, monkeypatch):
     assert (handoff / "step_1.jpg").read_bytes()[:2] == b"\xff\xd8"
 
 
+def _write_later(path, chunks, delay=0.15):
+    """Writes the decision file directly (no rename), one chunk at a time."""
+    def w():
+        for chunk in chunks:
+            time.sleep(delay)
+            path.write_text(chunk)
+    threading.Thread(target=w, daemon=True).start()
+
+
+@pytest.mark.parametrize("partial", ["", '{"thought": "half', "[1, 2]", '"text"', "```json\n{"])
+def test_half_written_decision_is_waited_for(tmp_path, ctx, partial):
+    llm = HandoffLLM(tmp_path, timeout_s=5, poll_s=0.03)
+    _write_later(tmp_path / "step_2.decision.json", [partial, json.dumps(DECISION)])
+    assert llm.decide(ctx)["action"]["elementId"] == 15
+
+
+def test_fenced_decision_is_accepted(tmp_path, ctx):
+    llm = HandoffLLM(tmp_path, timeout_s=5, poll_s=0.05)
+    _write_later(tmp_path / "step_2.decision.json", ["```json\n" + json.dumps(DECISION) + "\n```\n"])
+    assert llm.decide(ctx)["action"]["elementId"] == 15
+
+
+def test_timeout_says_the_file_was_unreadable(tmp_path, ctx):
+    llm = HandoffLLM(tmp_path, timeout_s=0.5, poll_s=0.05)
+    _write_later(tmp_path / "step_2.decision.json", ["{oops"], delay=0.05)
+    with pytest.raises(TimeoutError, match="exists but is not a readable JSON object"):
+        llm.decide(ctx)
+
+
+def test_prompts_carry_schema_and_write_instruction(tmp_path, ctx):
+    llm = HandoffLLM(tmp_path, timeout_s=5, poll_s=0.05)
+    persona = get_persona("non_tech_user")
+    _answer_later(tmp_path / "step_2.decision.json", DECISION)
+    llm.decide(ctx)
+    _answer_later(tmp_path / "summary.decision.json", {"summary": "s", "uxScore": 1})
+    llm.summarize(persona, "goal", "en", [], True)
+    for name, field in (("step_2", '"goalAchieved"'), ("summary", '"stepCritiques"')):
+        prompt = (tmp_path / f"{name}.prompt.txt").read_text()
+        assert '"required"' in prompt and field in prompt
+        assert "temporary name" in prompt and "rename" in prompt
+        assert persona.description in prompt
+
+
 def test_make_llm_handoff(tmp_path, monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "handoff")
     monkeypatch.setenv("HANDOFF_DIR", str(tmp_path / "h"))
