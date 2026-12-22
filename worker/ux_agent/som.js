@@ -78,17 +78,46 @@
   };
 
   // UX hints the model cannot reliably see in a small JPEG.
-  const rgb = (c) => { const m = c.match(/[\d.]+/g); return m ? m.map(Number) : [0, 0, 0, 1]; };
+  // Computed colours may be rgb(), oklab(), oklch(), color(srgb ...), so let the canvas convert
+  // them: paint one pixel and read it back.
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  const colorCache = new Map();
+  const rgba = (c) => {
+    if (!colorCache.has(c)) {
+      g.clearRect(0, 0, 1, 1);
+      g.fillStyle = 'rgba(0,0,0,0)';  // stays if the colour cannot be parsed
+      g.fillStyle = c;
+      g.fillRect(0, 0, 1, 1);
+      const d = g.getImageData(0, 0, 1, 1).data;
+      colorCache.set(c, [d[0], d[1], d[2], d[3] / 255]);
+    }
+    return colorCache.get(c);
+  };
+  const over = ([r, g2, b, a], under) => [r, g2, b].map((v, i) => v * a + under[i] * (1 - a));
   const lum = ([r, g, b]) => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
     return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
-  const bgOf = (el) => { for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
-      const c = rgb(getComputedStyle(n).backgroundColor); if (c.length < 4 || c[3] > 0.5) return c; }
-    return [255, 255, 255]; };
+  // Background actually behind an element: its own and its ancestors' colours, composited.
+  const bgOf = (el) => {
+    const layers = [];
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      const c = rgba(getComputedStyle(n).backgroundColor);
+      if (c[3] > 0) layers.push(c);
+      if (c[3] >= 0.99) break;
+    }
+    return layers.reduceRight((under, c) => over(c, under), [255, 255, 255]);
+  };
+  const NO_TEXT_INPUTS = ['checkbox', 'radio', 'range', 'color', 'image'];
+  const ownText = (el) => (el.tagName === 'INPUT'
+    ? (NO_TEXT_INPUTS.includes(el.type) ? '' : el.value)
+    : el.innerText || el.value || '').trim();
   const hintsFor = (el, r) => {
     const st = getComputedStyle(el), h = [];
-    const fg = lum(rgb(st.color)), bg = lum(bgOf(el));
+    const under = bgOf(el);
+    const fg = lum(over(rgba(st.color), under)), bg = lum(under);
     const ratio = (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
-    const hasText = (el.innerText || el.value || '').trim().length > 0;
+    const hasText = ownText(el).length > 0;
     if (hasText && ratio < 3) h.push('low-contrast');
     if (hasText && parseFloat(st.fontSize) < 12) h.push('tiny-text');
     if (r.width < 24 || r.height < 24) h.push('small-target');
