@@ -13,7 +13,7 @@ from ux_agent import agent as agent_mod
 from ux_agent import llm as llm_mod
 from ux_agent.agent import run
 from ux_agent.config import Config
-from ux_agent.report import validate_report
+from ux_agent.report import failure_summary, validate_report
 
 
 def _keys(s3):
@@ -54,8 +54,9 @@ def test_report_json_is_uploaded_last(aws, stub_url, monkeypatch):
 
 
 @pytest.mark.parametrize("broken", ["step_1.png", "report.json"])
-def test_upload_error_marks_the_run_failed(aws, stub_url, monkeypatch, broken):
+def test_upload_error_marks_the_run_failed(env, aws, stub_url, monkeypatch, broken):
     s3, ddb = aws
+    env_dir = env
     _wrap_uploads(monkeypatch, fail_suffix=broken)
     monkeypatch.setattr(sys, "argv", ["run.py", "--job-id", "job-u", "--url", stub_url,
                                       "--persona", "non_tech_user", "--max-steps", "2"])
@@ -66,6 +67,9 @@ def test_upload_error_marks_the_run_failed(aws, stub_url, monkeypatch, broken):
     row = _row(ddb, "job-u", "non_tech_user")
     assert row["status"] == {"S": "FAILED"} and "reportKey" not in row
     assert row["error"]["S"] == "upload failed: RuntimeError: AccessDenied for <path>"  # one short line
+    local = env_dir / "reports" / "job-u" / "non_tech_user"
+    assert json.loads((local / "report.json").read_text())["summary"] == failure_summary("he")
+    assert "/secret/local/path" in json.loads((local / "debug.json").read_text())["errorDetail"]
 
 
 # ---------- E2: setup errors ----------
@@ -280,3 +284,19 @@ def test_crash_detail_is_logged_once_and_kept_out_of_report_and_status(env, aws,
 
 def test_one_line_reason_is_capped():
     assert len(agent_mod._short_error(ValueError("x" * 900))) <= 200
+
+
+def test_crash_after_some_steps_still_gives_the_generic_summary(env, stub_url, monkeypatch):
+    real = agent_mod.BrowserSession.mark_and_screenshot
+    shots = []
+
+    def second_shot_crashes(self, path):
+        shots.append(1)
+        if len(shots) > 1:
+            raise OSError("page closed")
+        return real(self, path)
+
+    monkeypatch.setattr(agent_mod.BrowserSession, "mark_and_screenshot", second_shot_crashes)
+    report = run(Config(job_id="t-late", url=stub_url, persona="non_tech_user", goal="Buy a cable"))
+    assert report["status"] == "FAILED" and len(report["steps"]) == 1
+    assert report["summary"] == failure_summary("en")
