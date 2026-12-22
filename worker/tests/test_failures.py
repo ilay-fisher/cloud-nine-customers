@@ -210,10 +210,10 @@ def test_handoff_wait_is_capped_by_the_deadline_but_not_by_the_default_budget(tm
     llm = llm_mod.HandoffLLM(tmp_path / "h", timeout_s=600, poll_s=1)
     llm.deadline = c.now + 1775
     with pytest.raises(TimeoutError, match="600"):
-        llm._ask("step_1", "p")
+        llm._ask("step_1", "p", {"schema": {}})
     llm.deadline = c.now + 30
     with pytest.raises(TimeoutError, match="30"):
-        llm._ask("step_2", "p")
+        llm._ask("step_2", "p", {"schema": {}})
 
 
 # ---------- LLM errors: nothing internal in the report ----------

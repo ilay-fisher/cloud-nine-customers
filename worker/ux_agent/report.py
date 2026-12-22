@@ -10,6 +10,11 @@ def failure_summary(language: str) -> str:
             else "The test could not be completed because of a technical error.")
 
 
+def no_summary(language: str) -> str:
+    """Report text when the run worked but the summary call failed or was skipped."""
+    return "לא נוצר סיכום לריצה הזו." if language == "he" else "No summary was generated for this run."
+
+
 def formula_score(steps: list[dict], goal_achieved: bool) -> int:
     """Explainable score: 100 minus friction penalties, minus 25 if the goal was not reached."""
     score = 100 - sum(SEVERITY_PENALTY.get(s["frictionSeverity"], 0) for s in steps)

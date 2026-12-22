@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import random
 import time
+import traceback
 from urllib.parse import urlparse
 
 from .browser import ActionError, BrowserSession
@@ -14,7 +16,7 @@ from .loop_guard import LoopGuard
 from .observation import prepare_image
 from .personas import get_persona
 from .report import (blended_score, build_report, contract_step, failure_summary, formula_score,
-                     merge_critiques, validate_report)
+                     merge_critiques, no_summary, validate_report)
 from .storage import Storage
 
 log = logging.getLogger(__name__)
@@ -28,6 +30,14 @@ log = logging.getLogger(__name__)
 #   150 .. 180  close the browser (video), write and upload the report, final status. 29-30 s margin.
 # Container start-up time is not covered here.
 SUMMARY_RESERVE_S = 25
+
+
+def _redact(text: str) -> str:
+    """Removes secret env values from text that goes to logs or debug.json."""
+    for name, value in os.environ.items():
+        if value and len(value) > 7 and name.endswith(("_API_KEY", "_TOKEN", "_SECRET_ACCESS_KEY")):
+            text = text.replace(value, "***")
+    return text
 
 
 def _short_error(e: Exception) -> str:
@@ -116,8 +126,8 @@ def run(cfg: Config) -> dict:
             try:
                 d = llm.decide(ctx)
             except Exception as e:  # noqa: BLE001
-                log.exception("LLM call failed at step %d", n)
-                stop_reason = f"LLM error: {e}"
+                log.error("LLM call failed at step %d\n%s", n, _redact(traceback.format_exc()))
+                stop_reason = _redact(f"LLM error: {e}")
                 shot.unlink(missing_ok=True)
                 if not decisions:
                     status = "FAILED"
@@ -151,8 +161,8 @@ def run(cfg: Config) -> dict:
             if n < cfg.max_steps:
                 time.sleep(random.uniform(cfg.step_delay_min, cfg.step_delay_max))  # rate limit (mandatory)
     except Exception as e:  # noqa: BLE001 - e.g. site unreachable
-        log.exception("run crashed")
-        stop_reason, status = f"crash: {type(e).__name__}: {e}", "FAILED"
+        log.error("run crashed\n%s", _redact(traceback.format_exc()))
+        stop_reason, status = _redact(f"crash: {type(e).__name__}: {e}"), "FAILED"
     finally:
         try:
             video_ok = session.close(storage.local_path(f"{prefix}/session.webm")) is not None
@@ -169,13 +179,15 @@ def run(cfg: Config) -> dict:
     flagged = [st["stepNumber"] for st in steps if st["frictionSeverity"] != "LOW"] or [st["stepNumber"] for st in steps]
     review = [] if cfg.observation_mode == "text" else \
         [(n, *sent_images[n]) for n in flagged[-cfg.summary_images:] if n in sent_images] if cfg.summary_images else []
-    s = {"summary": stop_reason, "uxScore": None, "stepCritiques": []}
+    # stop_reason may hold exception text, so it never goes into the report
+    fallback = failure_summary(lang) if status == "FAILED" else no_summary(lang)
+    s = {"summary": fallback, "uxScore": None, "stepCritiques": []}
     llm.deadline = summary_deadline
     if steps and summary_deadline - time.monotonic() >= MIN_CALL_S:
         try:
             s = llm.summarize(persona, cfg.goal, lang, steps, goal_achieved, images=review)
         except Exception as e:  # noqa: BLE001
-            log.warning("summary call failed: %s", e)
+            log.warning("summary call failed: %s", _redact(str(e)))
     elif steps:
         log.warning("runtime budget used up: skipping the LLM summary")
         stop_reason += "; summary skipped, runtime budget used up"

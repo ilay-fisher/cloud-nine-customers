@@ -56,10 +56,11 @@
     let t = pick(el.getAttribute('aria-label')) || pick(el.innerText) || pick(el.value) ||
             pick(el.getAttribute('placeholder')) || pick(el.getAttribute('title')) || pick(el.getAttribute('alt'));
     if (!t && el.labels && el.labels.length) {
-      // Sites sometimes point two <label for> at one field (demoblaze: "Total:" and "Name:").
-      // Prefer a label that wraps the field or sits in the same parent, else the last one.
-      const ls = Array.from(el.labels);
-      const near = ls.find(l => l.contains(el)) || ls.find(l => l.parentElement === el.parentElement) || ls[ls.length - 1];
+      // Sites sometimes point several <label for> at one field (a total line, an error message).
+      // Prefer a wrapping label, else the closest one before the field, else the closest after it.
+      const ls = Array.from(el.labels);  // in document order
+      const before = ls.filter(l => l.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const near = ls.find(l => l.contains(el)) || before[before.length - 1] || ls[0];
       t = pick(near.innerText);
     }
     if (!t) { const img = el.querySelector('img[alt]'); if (img) t = pick(img.alt); }

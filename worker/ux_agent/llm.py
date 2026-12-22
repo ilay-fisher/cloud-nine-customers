@@ -132,7 +132,7 @@ def normalize_step(raw: dict) -> dict:
     eid = action.get("elementId")
     try:
         eid = int(eid) if eid is not None and eid != "" else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         eid = None
     sev = str(raw.get("frictionSeverity", "LOW")).upper()
     return {
@@ -141,7 +141,7 @@ def normalize_step(raw: dict) -> dict:
         "frictionSeverity": sev if sev in SEVERITIES else "LOW",
         "issueDescription": str(raw.get("issueDescription", "") or ""),
         "recommendation": str(raw.get("recommendation", "") or ""),
-        "goalAchieved": bool(raw.get("goalAchieved", False)),
+        "goalAchieved": str(raw.get("goalAchieved")).strip().lower() == "true",  # not bool("false")
     }
 
 
@@ -483,7 +483,20 @@ class HandoffLLM(LLM):
         path.write_bytes(data)
         return path
 
-    def _ask(self, key: str, prompt: str) -> dict:
+    @staticmethod
+    def _read_answer(path: Path) -> dict | None:
+        """The decision object, or None while the file is missing, half-written or not a JSON object."""
+        try:
+            text = path.read_text(encoding="utf-8").strip()
+            fence = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.S)
+            out = json.loads(fence.group(1) if fence else text)
+        except (OSError, ValueError):
+            return None
+        return out if isinstance(out, dict) else None
+
+    def _ask(self, key: str, prompt: str, tool: dict) -> dict:
+        prompt += (f"\n\nAnswer with one JSON object matching this JSON Schema:\n{json.dumps(tool['schema'])}\n"
+                   f"Write it to a temporary name in {self.dir} first, then rename it to {key}.decision.json.")
         answer = self.dir / f"{key}.decision.json"
         answer.unlink(missing_ok=True)
         (self.dir / f"{key}.prompt.txt").write_text(prompt, encoding="utf-8")
@@ -491,28 +504,26 @@ class HandoffLLM(LLM):
         wait = self._timeout(self.timeout_s)
         end = time.monotonic() + wait
         while time.monotonic() < end:
-            if answer.exists():
-                out = json.loads(answer.read_text(encoding="utf-8"))
+            out = self._read_answer(answer)
+            if out is not None:
                 self._count(0, 0)  # no tokens to report, but the call happened
                 return out
             time.sleep(self.poll_s)
-        raise TimeoutError(f"no decision in {answer} after {wait:.0f}s")
+        why = " (the file exists but is not a readable JSON object)" if answer.exists() else ""
+        raise TimeoutError(f"no decision in {answer} after {wait:.0f}s{why}")
 
     def decide(self, ctx: StepContext) -> dict:
         key = f"step_{ctx.step_number}"
         shot = self._save_image(key, ctx.image, ctx.image_mime)
         prompt = (system_prompt(ctx.persona, ctx.language) + "\n\n" + user_prompt(ctx) +
-                  (f"\n\nScreenshot: {shot}" if shot else "") +
-                  f"\nAnswer with the record_step JSON in {key}.decision.json")
-        return normalize_step(self._ask(key, prompt))
+                  (f"\n\nScreenshot: {shot}" if shot else ""))
+        return normalize_step(self._ask(key, prompt, STEP_TOOL))
 
     def summarize(self, persona, goal, language, steps, goal_achieved, images=None):
-        prompt = self._summary_prompt(goal, steps, goal_achieved)
+        prompt = system_prompt(persona, language) + "\n\n" + self._summary_prompt(goal, steps, goal_achieved)
         for n, data, mime in images or []:
             prompt += f"\nScreenshot of step {n}: {self._save_image(f'summary_step_{n}', data, mime)}"
-        prompt += ('\nAnswer with {"summary": ..., "uxScore": 0-100, "stepCritiques": [...]} '
-                   'in summary.decision.json')
-        return self._summary_out(self._ask("summary", prompt))
+        return self._summary_out(self._ask("summary", prompt, SUMMARY_TOOL))
 
 
 def make_llm(cfg) -> LLM:
