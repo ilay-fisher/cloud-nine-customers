@@ -36,3 +36,11 @@
 - Measured on the stub (step 8 with 7 steps of history): prompt text 1,820 → 1,345 chars (−26%);
   desktop image 1280×800 PNG 31 KB → 768×480 JPEG 12.6 KB (−64% pixels, −60% bytes). Mobile stays 390 px wide.
 - Real token savings not measured yet (needs a Gemini key); `debug.json` now logs `usage` per run.
+
+## 2026-12-22: PRs combined, failure paths, Claude API provider, review fixes (local branch, not pushed)
+- Merged the handoff and token-saving work; handoff now runs end to end.
+- S3/DynamoDB code tested with moto. Upload, setup and crash failures end as `FAILED` with a short `error`.
+- LLM calls are capped by the runtime budget (tested with a fake clock).
+- New `anthropic` provider; Gemini defaults updated.
+- Fixed: lost prices, false low-contrast hints (oklab/oklch), label choice, review findings, mock finishing with an empty cart.
+- **Not verified:** any real LLM or AWS call, Docker build, CI on GitHub.

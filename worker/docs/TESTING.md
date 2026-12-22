@@ -3,7 +3,8 @@
 Rule (ilay): **tests before code.** For each change: write the failing test → commit `... (red)` → implement → commit green.
 
 ```bash
-pytest -q                      # everything, ~7 s, no network, no AWS, no API key
+pip install -r requirements-dev.txt
+pytest -q                      # everything, ~80 s, no network, no real AWS (moto), no API key
 pytest -q tests/test_gemini.py # one file
 ```
 
@@ -17,6 +18,22 @@ pytest -q tests/test_gemini.py # one file
 | `test_handoff.py` | handoff provider: writes prompt + screenshot, reads decision file, timeout, summary |
 | `test_observation.py` | JPEG downscale, compact element list, trimmed history, SoM contrast/size hints |
 | `test_tiers.py` | step vs summary model, text-only mode, usage counting, critique merge, debug stats |
+| `test_anthropic.py` | Claude request shape, forbidden params, stop reasons, retries vs deadline, key never logged (fake transport) |
+| `test_storage.py` | S3 keys and content types, DynamoDB status row, full mock run (moto) |
+| `test_failures.py` | upload, setup and crash paths, runtime deadline (fake clock) |
+| `test_price.py` | prices survive label truncation (demo-site card markup) |
+| `test_som_hints.py` | contrast, size and off-screen hints |
+| `test_review_fixes.py` | bad critiques, text-mode prompt, history, thinking tokens |
+| `test_mock_funnel.py` | the mock shopper adds a product before checkout |
+| `test_housekeeping.py` | `.env.example` complete and docker-safe |
 | `test_e2e_mock.py` | full run on `demo_stub/` with the mock LLM, desktop + mobile: SoM, actions, video, report |
+
+## Known limits
+* Text mode (`OBSERVATION_MODE=text`): the model only sees clickable elements. In `demo_stub/` the prices sit
+  outside the `<a>`, so no price reaches the prompt there.
+* Contrast hints are skipped over images and gradients. Placeholder text, `::before`/`::after` content and
+  images positioned behind text are not judged.
+* On `demo-site` mobile the mock shopper adds a product but does not reach checkout: a screenshot can be taken
+  before the single-page app has re-rendered, and the mock only scrolls down.
 
 Real-LLM tests are never run in CI (no keys, no spend). CI: `.github/workflows/worker-tests.yml`.

@@ -27,3 +27,8 @@
 | 2026-12-13 | `OBSERVATION_MODE=text` option: no screenshot at all | cheapest; loses purely visual issues, so `hybrid` stays default | done |
 | 2026-12-13 | Two tiers: `GEMINI_MODEL` (cheap, every step) + `GEMINI_SUMMARY_MODEL` (stronger, once): summary model re-checks up to `SUMMARY_IMAGES`=4 flagged screenshots and can correct step friction via `stepCritiques` | quality where it matters, cheap where it repeats | done |
 | 2026-12-13 | Token usage per run in `debug.json` (`usage`, `observation`) | measure real cost once a key exists | done |
+| 2026-12-22 | New provider `anthropic` (Claude API with structured output, not Bedrock), default `claude-haiku-5-5`, effort low, `max_tokens` 4000; base URL fixed to api.anthropic.com | a second hosted option; thinking counts toward output; the key must not follow a stray `ANTHROPIC_BASE_URL` | built, not called for real |
+| 2026-12-22 | Gemini defaults `gemini-3.5-flash-lite` / `gemini-3.6-flash`, `maxOutputTokens` 4000 (replaces the 2.5 defaults) | 2.5 flash is deprecated per Google's deprecations page; newer models think by default | built, not called for real |
+| 2026-12-22 | `MAX_RUNTIME_SECONDS` is a deadline for LLM calls: steps end by budget − 25 s, summary by budget | the 180 s task limit must not lose the report | done |
+| 2026-12-22 | On any failure: generic report summary, one-line `error` on the row, detail in debug.json and log; report.json uploaded last | no internals in the dashboard; no report with missing files | done |
+| 2026-12-22 | A retry-after longer than 10 s is not waited for | the SDK would sleep past the runtime budget | done |
