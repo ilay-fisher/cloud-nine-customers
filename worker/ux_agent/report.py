@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 SEVERITY_PENALTY = {"HIGH": 15, "MEDIUM": 7, "LOW": 2}
+ACTIONS = ("click", "type", "select", "scroll", "back", "done", "give_up")
+VALUE_ACTIONS = ("type", "select", "scroll")                # only these carry a value
+NO_ELEMENT_ACTIONS = ("scroll", "back", "done", "give_up")  # elementId is null for these
 
 
 def failure_summary(language: str) -> str:
@@ -76,6 +79,14 @@ def validate_report(r: dict) -> list[str]:
             errs.append(f"step {i}: bad frictionSeverity")
         if not isinstance(s.get("action"), dict) or "type" not in s["action"] or "elementId" not in s["action"]:
             errs.append(f"step {i}: action needs type and elementId")
+        else:
+            a = s["action"]
+            if a["type"] not in ACTIONS:
+                errs.append(f"step {i}: unknown action type")
+            if "value" in a and a["type"] not in VALUE_ACTIONS:
+                errs.append(f"step {i}: value not allowed for {a['type']}")
+            if a["elementId"] is not None and a["type"] in NO_ELEMENT_ACTIONS:
+                errs.append(f"step {i}: elementId must be null for {a['type']}")
         for k in ("thought", "issueDescription", "recommendation"):
             if not isinstance(s.get(k), str):
                 errs.append(f"step {i}: {k} not a string")
@@ -91,7 +102,7 @@ def merge_critiques(steps: list[dict], critiques: list[dict]) -> None:
         n, severity = c.get("stepNumber"), c.get("frictionSeverity")
         if not (isinstance(n, int) and isinstance(severity, str)):  # model output: may be any JSON
             continue
-        s = by_n.get(n)
+        s, severity = by_n.get(n), severity.strip().upper()
         if not s or severity not in SEVERITY_PENALTY:
             continue
         s["frictionSeverity"] = severity

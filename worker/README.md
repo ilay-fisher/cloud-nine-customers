@@ -16,7 +16,7 @@ cd demo_stub && python -m http.server 8000
 # terminal 2: one persona run with the free mock LLM
 python run.py --persona non_tech_user --url http://localhost:8000/index.html
 python run.py --persona impatient_mobile_shopper --viewport mobile --headed   # watch it
-pytest -q                                   # 30 tests incl. full desktop + mobile runs
+pytest -q                                   # unit and full desktop + mobile runs
 ```
 Output: `out/reports/{jobId}/{personaId}/` → `step_N.png`, `session.webm`, `report.json`, `debug.json`
 (same keys as in S3, so the cloud upload is a 1:1 copy).
@@ -46,7 +46,8 @@ Each step writes `step_N.prompt.txt` (with the answer's JSON schema) and `step_N
 ## Failure behaviour and exit codes
 Exit 0 = `COMPLETED`. Exit 1 = `FAILED` (setup error, crash, upload error, or no LLM decision at all); the row
 gets an `error` attribute and the report summary is a generic sentence, details are in `debug.json` and the log.
-`report.json` is uploaded last. No LLM request runs past `MAX_RUNTIME_SECONDS` (timing in `ux_agent/agent.py`).
+`report.json` is uploaded last. The agent stops waiting for any LLM call at the deadline inside `MAX_RUNTIME_SECONDS`, also when the
+reply trickles in. Browser shutdown, video and upload come after it (timing in `ux_agent/agent.py`).
 
 ## Working test-first
 New behaviour gets a failing test first (commit "tests ... (red)"), then the code. See `docs/TESTING.md`.

@@ -18,19 +18,42 @@
 
   const vw = window.innerWidth, vh = window.innerHeight;
 
-  const isVisible = (el) => {
+  const AT_ATTR = 'data-som-at';
+  document.querySelectorAll('[' + AT_ATTR + ']').forEach(el => el.removeAttribute(AT_ATTR));
+  const GRID = 5, MIN_SIDE = 24;
+
+  // Where the element can be seen and clicked, or null. Looks at a grid of points over its part
+  // inside the viewport, so a centre under a sticky header or below the fold does not hide it.
+  // box: the uncovered area (for the drawing); at: a clickable point when the centre is not one.
+  const spotOf = (el) => {
     const r = el.getBoundingClientRect();
-    if (r.width < 4 || r.height < 4) return false;
-    if (r.bottom < 0 || r.right < 0 || r.top > vh || r.left > vw) return false; // outside viewport
+    if (r.width < 4 || r.height < 4) return null;
     const st = getComputedStyle(el);
-    if (st.visibility === 'hidden' || st.display === 'none' || parseFloat(st.opacity) < 0.05) return false;
-    if (el.disabled) return false;
-    // Topmost check at the element's visible centre (skips elements hidden under modals).
-    const cx = Math.min(Math.max(r.left + r.width / 2, 0), vw - 1);
-    const cy = Math.min(Math.max(r.top + r.height / 2, 0), vh - 1);
-    const top = document.elementFromPoint(cx, cy);
-    if (!top) return false;
-    return top === el || el.contains(top) || top.contains(el) || (top.closest('label') && top.closest('label').control === el);
+    if (st.visibility === 'hidden' || st.display === 'none' || parseFloat(st.opacity) < 0.05) return null;
+    if (el.disabled) return null;
+    const left = Math.max(r.left, 0), top = Math.max(r.top, 0);
+    const w = Math.min(r.right, vw) - left, h = Math.min(r.bottom, vh) - top;
+    if (w < Math.min(MIN_SIDE, r.width) || h < Math.min(MIN_SIDE, r.height)) return null;  // outside or a sliver
+    const hit = (x, y) => {
+      const t = document.elementFromPoint(x, y);
+      return !!t && (t === el || el.contains(t) || (t.closest('label') && t.closest('label').control === el));
+    };
+    const points = [];
+    for (let i = 0; i < GRID; i++)
+      for (let j = 0; j < GRID; j++) {
+        const x = left + w * (i + 0.5) / GRID, y = top + h * (j + 0.5) / GRID;
+        if (hit(x, y)) points.push([x, y]);
+      }
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const centre = cx >= 0 && cx < vw && cy >= 0 && cy < vh && hit(cx, cy);
+    if (!centre && points.length < GRID) return null;  // under a modal, clipped away, or barely showing
+    const all = centre && !points.length ? [[cx, cy]] : points;
+    const xs = all.map(p => p[0]), ys = all.map(p => p[1]);
+    const box = [Math.max(left, Math.min(...xs) - w / GRID / 2), Math.max(top, Math.min(...ys) - h / GRID / 2),
+                 Math.min(left + w, Math.max(...xs) + w / GRID / 2), Math.min(top + h, Math.max(...ys) + h / GRID / 2)];
+    const mx = left + w / 2, my = top + h / 2;
+    const far = (p) => (p[0] - mx) ** 2 + (p[1] - my) ** 2;
+    return { box, at: centre ? null : all.reduce((a, b) => far(b) < far(a) ? b : a) };
   };
 
   const cssPath = (el) => {
@@ -64,7 +87,7 @@
       t = pick(near.innerText);
     }
     if (!t) { const img = el.querySelector('img[alt]'); if (img) t = pick(img.alt); }
-    return t.slice(0, 80);
+    return Array.from(t).slice(0, 80).join('');  // never half an emoji
   };
 
   // Product cards put the price after name, rating and description, so truncating the label loses
@@ -154,7 +177,8 @@
   };
 
   // Keep the outermost interactive element when they nest (e.g. <a><button>).
-  const candidates = Array.from(document.querySelectorAll(SELECTOR)).filter(isVisible);
+  const spots = new Map(Array.from(document.querySelectorAll(SELECTOR), el => [el, spotOf(el)]));
+  const candidates = [...spots.keys()].filter(el => spots.get(el));
   const elements = candidates.filter(el => !candidates.some(o => o !== el && o.contains(el) && o.matches('a[href],button')));
 
   let overlay = null;
@@ -171,6 +195,9 @@
     const id = i + 1;
     el.setAttribute(ATTR, String(id));
     const r = el.getBoundingClientRect();
+    const { box: [bl, bt, br, bb], at } = spots.get(el);
+    // browser.perform clicks here; offsets are from the padding box, as Playwright expects
+    if (at) el.setAttribute(AT_ATTR, (at[0] - r.left - el.clientLeft) + ',' + (at[1] - r.top - el.clientTop));
     map.push({
       id,
       selector: '[' + ATTR + '="' + id + '"]',
@@ -187,13 +214,13 @@
     if (draw) {
       const c = COLORS[i % COLORS.length];
       const box = document.createElement('div');
-      box.style.cssText = `position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;` +
+      box.style.cssText = `position:fixed;left:${bl}px;top:${bt}px;width:${br - bl}px;height:${bb - bt}px;` +
         `border:2px solid ${c};box-sizing:border-box;`;
       const tag = document.createElement('div');
       tag.textContent = String(id);
       tag.style.cssText = `position:absolute;left:-2px;top:-2px;transform:translateY(-100%);background:${c};color:#fff;` +
         'font:bold 12px/14px Arial,sans-serif;padding:1px 4px;border-radius:2px;direction:ltr;';
-      if (r.top < 16) tag.style.transform = 'none';
+      if (bt < 16) tag.style.transform = 'none';
       box.appendChild(tag);
       overlay.appendChild(box);
     }

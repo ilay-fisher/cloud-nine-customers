@@ -7,7 +7,7 @@ from ux_agent.llm import normalize_step
 
 def test_normalize_handles_bad_model_output():
     d = normalize_step({"thought": "x", "action": {"type": "jump", "elementId": "7"}, "frictionSeverity": "extreme"})
-    assert d["action"]["type"] == "give_up" and d["action"]["elementId"] == 7 and d["frictionSeverity"] == "LOW"
+    assert d["action"]["type"] == "give_up" and d["action"]["elementId"] is None and d["frictionSeverity"] == "LOW"
 
 
 def test_score_and_contract():

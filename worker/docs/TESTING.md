@@ -30,6 +30,10 @@ pytest -q tests/test_gemini.py # one file
 | `test_e2e_mock.py` | full run on `demo_stub/` with the mock LLM, desktop + mobile: SoM, actions, video, report |
 
 ## Known limits
+* Elements are marked when a grid of points over their visible part finds them uncovered; one that shows
+  less than 24 px, or only a very thin strip beside an overlay, is left out until the page is scrolled.
+* Text mode: prices that are not inside a clickable element (product page, cart total) are not in the
+  element list at all.
 * Text mode (`OBSERVATION_MODE=text`): the model only sees clickable elements. In `demo_stub/` the prices sit
   outside the `<a>`, so no price reaches the prompt there.
 * Contrast hints are skipped over images and gradients. Placeholder text, `::before`/`::after` content and

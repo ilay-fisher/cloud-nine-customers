@@ -10,10 +10,12 @@
 from __future__ import annotations
 
 import base64
+import functools
 import json
 import logging
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -22,6 +24,7 @@ from pathlib import Path
 
 from .observation import compact_history, format_elements
 from .personas import Persona
+from .report import NO_ELEMENT_ACTIONS, VALUE_ACTIONS
 
 log = logging.getLogger(__name__)
 
@@ -127,21 +130,40 @@ def user_prompt(ctx: StepContext) -> str:
     return "\n\n".join(parts)
 
 
+def _clean(v):
+    """Model text with lone surrogates cannot be written as UTF-8; replace them in any JSON value."""
+    if isinstance(v, str):
+        return v.encode("utf-8", "replace").decode("utf-8")
+    if isinstance(v, dict):
+        return {_clean(k): _clean(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_clean(x) for x in v]
+    return v
+
+
 def normalize_step(raw: dict) -> dict:
     """Make the model output safe to use: fill defaults, clamp enums."""
+    raw = _clean(raw)
     action = raw.get("action") or {}
     if isinstance(action, str):  # some models flatten it
         action = {"type": action}
-    a_type = action.get("type") if action.get("type") in ACTION_TYPES else "give_up"
+    a_type = str(action.get("type") or "").strip().lower()
+    if a_type not in ACTION_TYPES:
+        a_type = "give_up"
     eid = action.get("elementId")
     try:
         eid = int(eid) if eid is not None and eid != "" else None
     except (TypeError, ValueError, OverflowError):
         eid = None
-    sev = str(raw.get("frictionSeverity", "LOW")).upper()
+    value = str(action.get("value") or "") if a_type in VALUE_ACTIONS else ""
+    if a_type == "scroll":
+        value = value.strip().lower()
+    if a_type in NO_ELEMENT_ACTIONS:
+        eid = None
+    sev = str(raw.get("frictionSeverity", "LOW")).strip().upper()
     return {
         "thought": str(raw.get("thought", "")).strip(),
-        "action": {"type": a_type, "elementId": eid, "value": str(action.get("value") or "")},
+        "action": {"type": a_type, "elementId": eid, "value": value},
         "frictionSeverity": sev if sev in SEVERITIES else "LOW",
         "issueDescription": str(raw.get("issueDescription", "") or ""),
         "recommendation": str(raw.get("recommendation", "") or ""),
@@ -169,6 +191,34 @@ MIN_CALL_S = 5  # do not start a request that has less time than this
 
 class DeadlineExceeded(TimeoutError):
     """The runtime budget leaves no time for another LLM request or retry."""
+
+
+def wall_clock(call):
+    """Bounds a provider call, retries included, by the deadline in wall-clock time. Socket timeouts
+    are per read, so a reply that trickles in never trips them. The call runs in a daemon thread that
+    is abandoned at the deadline; it cannot keep the process alive. Never use it for Playwright."""
+    @functools.wraps(call)
+    def bounded(self, *args, **kwargs):
+        if self.deadline is None:
+            return call(self, *args, **kwargs)
+        done, box = threading.Event(), {}
+
+        def work():
+            try:
+                box["result"] = call(self, *args, **kwargs)
+            except BaseException as e:  # noqa: BLE001 - re-raised in the caller
+                box["error"] = e
+            finally:
+                done.set()
+
+        limit = max(self.deadline - time.monotonic(), 1.0)  # too late: the call itself refuses
+        threading.Thread(target=work, daemon=True).start()
+        if not done.wait(limit):
+            raise DeadlineExceeded("LLM call did not finish before the deadline")
+        if "error" in box:
+            raise box["error"]
+        return box["result"]
+    return bounded
 
 
 class LLM:
@@ -208,6 +258,7 @@ class LLM:
 
     @staticmethod
     def _summary_out(out: dict) -> dict:
+        out = _clean(out)
         crit = out.get("stepCritiques")
         crit = crit if isinstance(crit, list) else []
         return {"summary": str(out.get("summary", "")), "uxScore": _clamp_score(out.get("uxScore")),
@@ -234,6 +285,7 @@ class BedrockLLM(LLM):
                                    config=BotoConfig(retries={"total_max_attempts": 1}, connect_timeout=3,
                                                      read_timeout=20))
 
+    @wall_clock
     def _call(self, system: str, content: list, tool: dict, model_id: str | None = None) -> dict:
         tool_config = {
             "tools": [{"toolSpec": {"name": tool["name"], "description": tool["description"],
@@ -290,6 +342,7 @@ class OpenAICompatLLM(LLM):
         if not self.key:
             raise RuntimeError("OPENAI_API_KEY is not set")
 
+    @wall_clock
     def _call(self, system: str, user_content: list, tool: dict, model: str | None = None) -> dict:
         body = {
             "model": model or self.model, "temperature": 0.2, "max_tokens": 1000,
@@ -368,6 +421,7 @@ class GeminiLLM(LLM):
                 self._backoff(wait)
         raise RuntimeError("unreachable")
 
+    @wall_clock
     def _call(self, system: str, parts: list, tool: dict, model: str | None = None) -> dict:
         model = model or self.model
         body = {

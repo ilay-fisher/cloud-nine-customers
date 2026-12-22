@@ -51,7 +51,8 @@ def _short_error(e: Exception) -> str:
 
 
 def _write_json(storage: Storage, key: str, data: dict) -> None:
-    storage.local_path(key).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    storage.local_path(key).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8",
+                                       errors="replace")  # page or error text may hold lone surrogates
 
 
 def _publish(cfg: Config, storage: Storage, report: dict, debug: dict, error: str | None = None) -> dict:
@@ -75,9 +76,39 @@ def _publish(cfg: Config, storage: Storage, report: dict, debug: dict, error: st
     return report
 
 
+def _abort(cfg: Config, storage: Storage, e: Exception) -> dict:
+    """Last resort after an unexpected error: keep what can be saved and never leave the row RUNNING.
+    The report may be impossible to write (unwritable OUTPUT_DIR); the status is still set."""
+    log.error("run aborted\n%s", _redact(traceback.format_exc()))
+    reason = f"crash: {_short_error(e)}"[:200]
+    prefix = cfg.report_prefix
+    report = {"jobId": cfg.job_id, "personaId": cfg.persona, "status": "FAILED", "uxScore": 0,
+              "videoKey": None, "summary": failure_summary(cfg.resolved_language), "steps": []}
+    extra = {"error": reason}
+    try:
+        _write_json(storage, f"{prefix}/report.json", report)
+        _write_json(storage, f"{prefix}/debug.json", {"stopReason": reason,
+                                                     "errorDetail": _redact(traceback.format_exc())})
+        if storage.upload_prefix(prefix):
+            extra["reportKey"] = f"{prefix}/report.json"
+    except Exception:  # noqa: BLE001
+        log.exception("could not save the failure report")
+    storage.set_status("FAILED", uxScore=0, **extra)
+    return report
+
+
 def run(cfg: Config) -> dict:
     """One persona run. Returns the report; raises only if job id / persona cannot be used as keys."""
     storage = Storage(cfg)
+    try:
+        return _run(cfg, storage)
+    except Exception as e:  # noqa: BLE001
+        if not cfg.ids_usable:
+            raise
+        return _abort(cfg, storage, e)
+
+
+def _run(cfg: Config, storage: Storage) -> dict:
     try:
         cfg.validate()
         persona = get_persona(cfg.persona)

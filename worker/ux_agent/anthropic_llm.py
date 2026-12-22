@@ -8,7 +8,7 @@ import os
 import time
 
 from .llm import (LLM, MIN_CALL_S, STEP_TOOL, SUMMARY_TOOL, StepContext, normalize_step, system_prompt,
-                  user_prompt)
+                  user_prompt, wall_clock)
 
 API_URL = "https://api.anthropic.com"  # fixed: the key must not follow a stray ANTHROPIC_BASE_URL
 MAX_TOKENS = 4000        # thinking is on by default and counts toward this
@@ -77,6 +77,7 @@ class AnthropicLLM(LLM):
                 return min(REQUEST_TIMEOUT_S, timeout), retries
         return min(REQUEST_TIMEOUT_S, left), 0
 
+    @wall_clock
     def _call(self, system: str, content: list, tool: dict, model: str) -> dict:
         timeout, retries = self._budget()
         resp = self.client.with_options(timeout=timeout, max_retries=retries).messages.create(

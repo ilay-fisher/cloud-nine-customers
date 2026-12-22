@@ -157,7 +157,12 @@ class BrowserSession:
             href = el.get_attribute("href")
             if href and not self._host_allowed(href):
                 raise ActionError(f"blocked navigation to external host: {href}")
-            el.click(timeout=5_000)
+            at = el.get_attribute("data-som-at")  # set by som.js when the centre is covered or off screen
+            if at:
+                x, y = (float(v) for v in at.split(","))
+                el.click(timeout=5_000, position={"x": x, "y": y})
+            else:
+                el.click(timeout=5_000)
         elif kind == "type":
             el = self._element(int(eid))
             el.fill(value, timeout=5_000)
