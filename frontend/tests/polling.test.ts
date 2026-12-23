@@ -1,8 +1,9 @@
 // Tests for report polling and partial-result detection (R4).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { missingPersonas, pollForReports, POLL_INTERVAL_MS, POLL_MAX_ATTEMPTS } from '../src/api/polling.ts'
+import { MAX_CONSECUTIVE_FAILURES, missingPersonas, pollForReports, POLL_INTERVAL_MS, POLL_MAX_ATTEMPTS } from '../src/api/polling.ts'
 import type { PollResult } from '../src/api/polling.ts'
+import { SessionExpiredError } from '../src/api/session.ts'
 import type { Report } from '../src/types.ts'
 
 const reports = (...ids: string[]) => ids.map((personaId) => ({ personaId }) as Report)
@@ -42,4 +43,44 @@ test('R4: a partial result names the missing personas', () => {
   assert.deepEqual(missingPersonas(['a', 'b', 'c'], reports('b')), ['a', 'c'])
   assert.deepEqual(missingPersonas(['a'], reports('a')), [])
   assert.deepEqual(missingPersonas(undefined, reports('a')), [])
+})
+
+test('R4: isolated failures do not end the poll', async () => {
+  const run = poll((n) => {
+    if (n % 2) throw new TypeError('Failed to fetch')
+    return { status: n >= 20 ? 'COMPLETED' : 'RUNNING', reports: [] }
+  })
+  assert.deepEqual(await run.done, [])
+  assert.equal(run.stats().attempt, 20)
+})
+
+test('R4: several consecutive failures stop with a clear error', async () => {
+  const run = poll(() => {
+    throw new SyntaxError('Unexpected token <')
+  })
+  await assert.rejects(run.done, /Lost contact with the server/)
+  assert.equal(run.stats().attempt, MAX_CONSECUTIVE_FAILURES)
+})
+
+test('R4: an expired session ends the poll at once', async () => {
+  const run = poll(() => {
+    throw new SessionExpiredError()
+  })
+  await assert.rejects(run.done, /Session expired/)
+  assert.equal(run.stats().attempt, 1)
+})
+
+test('R4: a cancelled poll sends no further requests', async () => {
+  let calls = 0
+  const done = pollForReports(
+    async () => {
+      calls++
+      return { status: 'RUNNING', reports: [] }
+    },
+    1,
+    async () => {},
+    () => calls >= 2,
+  )
+  await assert.rejects(done, /cancelled/)
+  assert.equal(calls, 2)
 })
