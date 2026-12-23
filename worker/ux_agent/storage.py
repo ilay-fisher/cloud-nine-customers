@@ -54,7 +54,8 @@ class Storage:
         return n
 
     def set_status(self, status: str, **extra) -> None:
-        """Updates the persona row: PK jobId, SK personaId (agree the exact attribute names with the infra owner).
+        """Updates the persona row: partition key jobId, sort key itemType = PERSONA#<personaId>. get-job and
+        finalize-job select persona rows by that prefix; the job's METADATA row is never written here.
         RUNNING is best effort. A final status is tried a few times; if it still fails, final_status_lost is set.
         FAILED removes the score and report key of an earlier attempt unless this one gives them."""
         if not self.ddb:
@@ -74,10 +75,11 @@ class Storage:
         if stale:
             expression += " REMOVE " + ", ".join(f"#r{i}" for i in range(len(stale)))
         tries = 1 if status == "RUNNING" else FINAL_WRITE_TRIES
+        key = {"jobId": {"S": self.cfg.job_id}, "itemType": {"S": f"PERSONA#{self.cfg.persona}"}}
         for attempt in range(1, tries + 1):
             try:
                 self.ddb.update_item(TableName=self.cfg.jobs_table,
-                                     Key={"jobId": {"S": self.cfg.job_id}, "SK": {"S": self.cfg.persona}},
+                                     Key=key,
                                      UpdateExpression=expression,
                                      ExpressionAttributeNames=names, ExpressionAttributeValues=values)
                 return
