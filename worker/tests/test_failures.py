@@ -184,7 +184,7 @@ def test_llm_never_runs_past_the_runtime_budget(env, stub_url, monkeypatch, cloc
     start = clock.now
     cfg = Config(job_id="job-d", url=stub_url, persona="non_tech_user")
     report = run(cfg)
-    assert cfg.max_runtime_s == 150
+    assert cfg.max_runtime_s == 100
     assert all(t > 0 and at + t <= start + cfg.max_runtime_s + 0.01 for at, t in calls), calls
     assert clock.now - start <= cfg.max_runtime_s < TASK_TIMEOUT_S
     assert validate_report(report) == [] and (env / cfg.report_prefix / "report.json").exists()
@@ -195,7 +195,7 @@ def test_summary_is_skipped_when_no_time_is_left(env, stub_url, monkeypatch, clo
     real = agent_mod.BrowserSession.perform
 
     def slow_perform(self, action):
-        clock.now += 55  # a site that eats the whole budget, including the summary reserve
+        clock.now += 80  # a site that eats the whole budget, including the summary reserve
         return real(self, action)
 
     monkeypatch.setattr(agent_mod.BrowserSession, "perform", slow_perform)
