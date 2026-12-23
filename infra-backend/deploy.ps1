@@ -64,7 +64,7 @@ Write-Host "DynamoDB ready." -ForegroundColor Green
 Write-Host "`n=== 3. S3 Buckets, Static Hosting, CORS & 30-Day Lifecycle ===" -ForegroundColor Cyan
 foreach ($b in @($reportsBucket, $frontendBucket, $demoBucket)) {
     Invoke-Aws @("s3api", "create-bucket", "--bucket", $b, "--region", $Region) -AllowFail | Out-Null
-    Invoke-Aws @("s3api", "put-public-access-block", "--bucket", $b, "--public-access-block-configuration", "BlockPublicAcls=false,IgnorePublicAcls=false,BlockPublicPolicy=false,RestrictPublicBuckets=false", "--region", $Region) | Out-Null
+    Invoke-Aws @("s3api", "put-public-access-block", "--bucket", $b, "--public-access-block-configuration", "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true", "--region", $Region) | Out-Null
     Start-Sleep -Seconds 2
     $polPath = "$tmp\policy-$b.json"
     Write-JsonFile $polPath @{
@@ -77,7 +77,7 @@ foreach ($b in @($reportsBucket, $frontendBucket, $demoBucket)) {
             Resource  = "arn:aws:s3:::$b/*"
         })
     }
-    Invoke-Aws @("s3api", "put-bucket-policy", "--bucket", $b, "--policy", "file://$polPath", "--region", $Region) | Out-Null
+    if ($b -ne $reportsBucket) { Invoke-Aws @("s3api", "put-bucket-policy", "--bucket", $b, "--policy", "file://$polPath", "--region", $Region) | Out-Null }
 }
 
 foreach ($siteBucket in @($frontendBucket, $demoBucket)) {
@@ -176,8 +176,9 @@ Write-JsonFile $tdPath @{
             @{ name = "JOBS_TABLE"; value = $tableName },
             @{ name = "LLM_PROVIDER"; value = "gemini" },
             @{ name = "GEMINI_MODEL"; value = $GeminiModel },
-            @{ name = "GEMINI_API_KEY"; value = $GeminiApiKey }
+            Invoke-Aws @("ssm", "put-parameter", "--name", "/cloud-nine/gemini-api-key", "--value", $GeminiApiKey, "--type", "SecureString", "--overwrite", "--region", $Region) | Out-Null
         )
+        secrets = @(@{ name = "GEMINI_API_KEY"; valueFrom = "arn:aws:ssm:$Region:$accountId:parameter/cloud-nine/gemini-api-key" })
         logConfiguration = @{
             logDriver = "awslogs"
             options   = @{
