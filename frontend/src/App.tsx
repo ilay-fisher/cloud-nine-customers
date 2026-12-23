@@ -3,11 +3,14 @@ import { useState, useEffect, useRef, type ReactNode, type FormEvent } from 'rea
 import type { Report, PersonaId, JobRequest } from './types'
 import { PERSONAS } from './types'
 import * as api from './api/jobsApi'
+import { missingPersonas, noReportsMessage } from './api/polling'
+import { createSessionLife } from './api/session'
+import { applyResume, captureResume, type ResumePoint } from './media/resume'
+import { createMediaRefresher, mediaView, mergeReports, type MediaSnapshot } from './media/mediaRefresh'
 
 type Screen = 'new' | 'status' | 'report' | 'admin'
 type AuthMode = 'signin' | 'signup' | 'confirm'
 
-const REPORTS_BASE_URL = (import.meta.env.VITE_REPORTS_BASE_URL || 'https://cloud-nine-reports-tti-2026.s3.us-east-1.amazonaws.com').replace(/\/$/, '')
 const DEMO_URL = import.meta.env.VITE_DEMO_URL || 'http://cloud-nine-demo-tti-2026.s3-website-us-east-1.amazonaws.com'
 const DEMO_GOAL = 'Find wireless headphones, add to cart, and complete checkout'
 
@@ -61,10 +64,33 @@ const DEFAULT_PERSONAS: PersonaId[] = [
   'skeptical_buyer',
 ]
 
-function mediaUrl(key: string): string {
-  return key.startsWith('http://') || key.startsWith('https://')
-    ? key
-    : `${REPORTS_BASE_URL}/${key.replace(/^\/+/, '')}`
+/** Stand-in for a screenshot or video that is reloading or cannot be loaded. */
+function MediaFallback({
+  label,
+  loading,
+  error,
+  onRetry,
+}: {
+  label: string
+  loading: boolean
+  error?: string
+  onRetry: () => void
+}) {
+  return (
+    <div className="p-8 text-center text-sm text-slate-300" role="status">
+      <p className="mb-3">{loading ? `Reloading ${label.toLowerCase()}…` : `${label} unavailable`}</p>
+      {!loading && error && <p className="mb-3 text-xs text-slate-400">Could not refresh the link: {error}</p>}
+      {!loading && (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="text-xs text-white px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 cursor-pointer"
+        >
+          Retry
+        </button>
+      )}
+    </div>
+  )
 }
 
 function validateAuditInput(url: string, goal: string, personas: PersonaId[]): string | null {
@@ -99,14 +125,31 @@ function validateAuditInput(url: string, goal: string, personas: PersonaId[]): s
   return null
 }
 
+const personaName = (id: string) => PERSONAS.find((p) => p.id === id)?.name ?? id
+
+/**
+ * Remounts the dashboard whenever a session ends, so no state, timer or late
+ * response of one user can reach the next one on the same tab.
+ */
 export default function App() {
+  const [ended, setEnded] = useState({ count: 0, notice: '' })
+  return (
+    <Dashboard
+      key={ended.count}
+      notice={ended.notice}
+      onSessionEnd={(notice) => setEnded((prev) => ({ count: prev.count + 1, notice }))}
+    />
+  )
+}
+
+function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (notice: string) => void }) {
   const [session, setSession] = useState<api.AuthSession | null>(() => api.getSavedSession())
   const [authMode, setAuthMode] = useState<AuthMode>('signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmCode, setConfirmCode] = useState('')
   const [authLoading, setAuthLoading] = useState(false)
-  const [authError, setAuthError] = useState('')
+  const [authError, setAuthError] = useState(notice)
   const [authInfo, setAuthInfo] = useState('')
 
   const [screen, setScreen] = useState<Screen>('new')
@@ -131,6 +174,7 @@ export default function App() {
     url: string
     viewport?: string
     goal?: string
+    personas?: string[]
   } | null>(null)
   const [activePersona, setActivePersona] = useState<PersonaId>('non_tech_user')
   const [polling, setPolling] = useState(false)
@@ -140,6 +184,20 @@ export default function App() {
   const [playing, setPlaying] = useState(false)
   const [replayIndex, setReplayIndex] = useState(0)
   const timerRef = useRef<number | null>(null)
+  const [mediaStates, setMediaStates] = useState<MediaSnapshot>({})
+  // The single way a session ends: sign-out and every expiry path.
+  const [life] = useState(() => createSessionLife(onSessionEnd, () => api.getSavedSession() !== null))
+  useEffect(() => life.mount(), [life])
+
+  const [media] = useState(() =>
+    createMediaRefresher({
+      fetchReports: api.getJobReports,
+      apply: (fresh, failed) => setReports((prev) => mergeReports(prev, fresh, failed)),
+      onChange: setMediaStates,
+      onError: life.endIfSignedOut,
+    }),
+  )
+  const resumeRef = useRef<ResumePoint | null>(null)
 
   const loadHistory = async () => {
     setHistoryLoading(true)
@@ -149,7 +207,7 @@ export default function App() {
       setIsAdmin(res.isAdmin)
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to load job history')
-      if (!api.getSavedSession()) setSession(null)
+      life.endIfSignedOut()
     } finally {
       setHistoryLoading(false)
     }
@@ -162,7 +220,7 @@ export default function App() {
       setAdminJobs(res.jobs)
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to load system audits')
-      if (!api.getSavedSession()) setSession(null)
+      life.endIfSignedOut()
     } finally {
       setAdminLoading(false)
     }
@@ -172,19 +230,12 @@ export default function App() {
     if (session) {
       void loadHistory()
     }
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- load once per session
   }, [session])
 
   const handleSignOut = () => {
     api.signOut()
-    setSession(null)
-    setIsAdmin(false)
-    setHistory([])
-    setAdminJobs([])
-    setReports([])
-    setActiveJobMeta(null)
-    setErrorMsg('')
-    setFormError('')
-    setScreen('new')
+    life.end()
   }
 
   const handleAuthSubmit = async (e: FormEvent) => {
@@ -240,10 +291,11 @@ export default function App() {
       if (activeJobMeta?.jobId === jobId) {
         setActiveJobMeta(null)
         setReports([])
+        media.reset()
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to delete job')
-      if (!api.getSavedSession()) setSession(null)
+      life.endIfSignedOut()
     } finally {
       setDeletingJobId(null)
     }
@@ -255,15 +307,17 @@ export default function App() {
     try {
       const fetched = await api.getJobReports(job.jobId)
       if (fetched.length === 0) {
-        setErrorMsg(`No reports available yet for ${job.jobId}.`)
+        setErrorMsg(noReportsMessage(job.status, job.jobId, (job.personas ?? []).map(personaName)))
         return
       }
+      media.reset()
       setReports(fetched)
       setActiveJobMeta({
         jobId: job.jobId,
         url: job.url,
         viewport: job.viewport,
         goal: job.goal,
+        personas: job.personas,
       })
       setActivePersona(fetched[0].personaId as PersonaId)
       setSeverityFilter('ALL')
@@ -272,7 +326,7 @@ export default function App() {
       setScreen('report')
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to load job report')
-      if (!api.getSavedSession()) setSession(null)
+      life.endIfSignedOut()
     } finally {
       setLoadingJobId(null)
     }
@@ -316,11 +370,12 @@ export default function App() {
         setProgress((p) => (p < 92 ? p + 2 : p))
       }, 3000)
 
-      const fetched = await api.pollReports(jobId, selected)
+      const fetched = await api.pollReports(jobId, selected, life.isOver)
       if (progressTimer) window.clearInterval(progressTimer)
       setProgress(100)
+      media.reset()
       setReports(fetched)
-      setActiveJobMeta({ jobId, url: cleanUrl, viewport, goal: cleanGoal })
+      setActiveJobMeta({ jobId, url: cleanUrl, viewport, goal: cleanGoal, personas: req.personas })
       setActivePersona((fetched[0]?.personaId as PersonaId) || selected[0])
       setSeverityFilter('ALL')
       setReplayIndex(0)
@@ -331,7 +386,7 @@ export default function App() {
     } catch (err) {
       if (progressTimer) window.clearInterval(progressTimer)
       setErrorMsg(err instanceof Error ? err.message : 'Failed to run UX audit')
-      if (!api.getSavedSession()) setSession(null)
+      life.endIfSignedOut()
     } finally {
       setPolling(false)
     }
@@ -362,6 +417,12 @@ export default function App() {
       : undefined
 
   const replayStep = activeReport?.steps[replayIndex]
+  const shotState = replayStep ? mediaStates[replayStep.screenshotKey] : undefined
+  const shotView = mediaView(replayStep?.screenshotUrl, shotState)
+  const videoState = activeVideoKey ? mediaStates[activeVideoKey] : undefined
+  const videoView = mediaView(activeReport?.videoUrl, videoState)
+  const missing = missingPersonas(activeJobMeta?.personas, reports)
+  const auditFailed = activeJobMeta !== null && reports.length === 0
   const severityCounts = activeReport
     ? activeReport.steps.reduce<Record<string, number>>((acc, st) => {
         acc[st.frictionSeverity] = (acc[st.frictionSeverity] || 0) + 1
@@ -872,7 +933,20 @@ export default function App() {
           </div>
         )}
 
-        {screen === 'report' && (
+        {screen === 'report' && auditFailed && (
+          <div className="bg-white rounded-2xl border border-rose-200 shadow-sm p-8" role="alert">
+            <h1 className="text-2xl font-bold text-rose-700 mb-2">Audit failed</h1>
+            <p className="text-sm text-slate-600">
+              No persona produced a report
+              {missing.length > 0 ? `: ${missing.map(personaName).join(', ')}` : ''}.
+            </p>
+            <div className="text-xs text-slate-400 mt-2 font-mono">
+              {activeJobMeta.jobId} · {activeJobMeta.viewport || 'desktop'}
+            </div>
+          </div>
+        )}
+
+        {screen === 'report' && !auditFailed && (
           <div>
             <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 mb-6">
               <div className="flex items-center justify-between flex-wrap gap-4">
@@ -930,6 +1004,14 @@ export default function App() {
               </div>
             </div>
 
+            {missing.length > 0 && (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 mb-6 text-sm text-amber-800" role="alert">
+                <span className="font-semibold">Partial results:</span> no report from{' '}
+                {missing.map(personaName).join(', ')}.{' '}
+                {reports.length} of {activeJobMeta?.personas?.length} personas reported.
+              </div>
+            )}
+
             {activeSummary && (
               <div className="bg-indigo-50 border border-indigo-100 rounded-2xl p-4 mb-6 text-slate-800" dir="auto">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-700 mb-1">
@@ -969,11 +1051,22 @@ export default function App() {
                   </div>
 
                   <div className="relative bg-slate-950 flex items-center justify-center min-h-[320px]">
-                    <img
-                      src={mediaUrl(replayStep.screenshotKey)}
-                      alt={`Step ${replayStep.stepNumber}`}
-                      className="w-full max-h-[520px] object-contain"
-                    />
+                    {shotView === 'media' ? (
+                      <img
+                        key={`${replayStep.screenshotKey}:${shotState?.attempt ?? 0}`}
+                        src={replayStep.screenshotUrl}
+                        alt={`Step ${replayStep.stepNumber}`}
+                        className="w-full max-h-[520px] object-contain"
+                        onError={() => activeJobMeta && media.fail(activeJobMeta.jobId, replayStep.screenshotKey)}
+                      />
+                    ) : (
+                      <MediaFallback
+                        label="Screenshot"
+                        loading={shotView === 'refreshing'}
+                        error={shotState?.error}
+                        onRetry={() => activeJobMeta && media.retry(activeJobMeta.jobId, replayStep.screenshotKey)}
+                      />
+                    )}
                     <span className="absolute top-3 left-3 text-xs bg-indigo-600/90 text-white px-2.5 py-1 rounded-md font-mono">
                       {replayStep.action.type}{' '}
                       {replayStep.action.elementId != null ? `#${replayStep.action.elementId}` : ''}
@@ -1041,12 +1134,31 @@ export default function App() {
                   <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">
                     Full Session Video Recording
                   </div>
-                  <video
-                    key={activeVideoKey}
-                    controls
-                    src={mediaUrl(activeVideoKey)}
-                    className="w-full max-h-[480px] rounded-xl bg-black"
-                  />
+                  {videoView === 'media' ? (
+                    <video
+                      key={`${activeVideoKey}:${videoState?.attempt ?? 0}`}
+                      controls
+                      src={activeReport?.videoUrl}
+                      className="w-full max-h-[480px] rounded-xl bg-black"
+                      onError={(e) => {
+                        resumeRef.current = captureResume(activeVideoKey, e.currentTarget) ?? resumeRef.current
+                        if (activeJobMeta) media.fail(activeJobMeta.jobId, activeVideoKey)
+                      }}
+                      onLoadedMetadata={(e) => {
+                        applyResume(resumeRef.current, activeVideoKey, e.currentTarget)
+                        if (resumeRef.current?.key === activeVideoKey) resumeRef.current = null
+                      }}
+                    />
+                  ) : (
+                    <div className="rounded-xl bg-slate-900">
+                      <MediaFallback
+                        label="Video"
+                        loading={videoView === 'refreshing'}
+                        error={videoState?.error}
+                        onRetry={() => activeJobMeta && media.retry(activeJobMeta.jobId, activeVideoKey)}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
             </div>

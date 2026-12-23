@@ -1,3 +1,23 @@
+# CloudNine UX dashboard
+
+## Commands
+
+```bash
+npm ci
+npm run dev
+npm run lint
+npm test        # node --test on TypeScript files; needs Node 22.18 or newer
+npm run build
+```
+
+## Environment variables
+
+All optional at build time: `VITE_API_URL`, `VITE_AWS_REGION`, `VITE_USER_POOL_CLIENT_ID` (required for sign-in to work), `VITE_DEMO_URL`.
+
+`VITE_REPORTS_BASE_URL` was removed. The reports bucket is private: screenshots and video load only from the presigned `screenshotUrl` / `videoUrl` returned by `GET /jobs/{id}`, which last at most one hour. When one fails to load the dashboard refetches the job once, then shows an "unavailable" message with a Retry button.
+
+---
+
 # React + TypeScript + Vite
 
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
