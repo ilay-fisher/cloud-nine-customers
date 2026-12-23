@@ -585,7 +585,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
   return (
     <div className="min-h-screen bg-slate-50">
       <header className="sticky top-0 z-10 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
-        <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between gap-4 flex-wrap">
+        <div className="max-w-6xl mx-auto px-6 py-3 sm:py-4 flex items-center justify-between gap-3 sm:gap-4 flex-wrap">
           <div className="flex items-center gap-3 whitespace-nowrap">
             <div className="w-9 h-9 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold">
               C9
@@ -596,12 +596,12 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
             </div>
           </div>
 
-          <nav className="flex gap-1 whitespace-nowrap">
+          <nav className="flex flex-wrap sm:flex-nowrap w-full sm:w-auto gap-1 whitespace-nowrap">
             {SCREENS.map((s) => (
               <button
                 key={s.id}
                 onClick={() => setScreen(s.id)}
-                className={`px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
+                className={`grow sm:grow-0 justify-center px-2 sm:px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
                   screen === s.id
                     ? 'bg-indigo-50 text-indigo-700 border border-indigo-200 shadow-sm'
                     : 'text-slate-600 hover:bg-slate-100'
@@ -616,7 +616,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
                   setScreen('admin')
                   void loadAdminJobs()
                 }}
-                className={`px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
+                className={`grow sm:grow-0 justify-center px-2 sm:px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
                   screen === 'admin'
                     ? 'bg-amber-50 text-amber-800 border border-amber-300 shadow-sm'
                     : 'text-slate-600 hover:bg-slate-100'
@@ -627,7 +627,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
             )}
           </nav>
 
-          <div className="flex items-center gap-2 whitespace-nowrap">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 max-w-full whitespace-nowrap">
             <span className="text-xs px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
               AWS Cloud Live
             </span>
@@ -640,7 +640,10 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
             >
               {isAdmin ? 'Admin' : 'User'}
             </span>
-            <span className="text-xs px-3 py-1 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+            <span
+              title={session.email}
+              className="min-w-0 max-w-[calc(100%-6rem)] sm:max-w-full truncate text-xs px-3 py-1 rounded-full bg-slate-100 text-slate-600 border border-slate-200"
+            >
               {session.email}
             </span>
             <button
@@ -656,7 +659,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
       <main className="max-w-6xl mx-auto px-6 py-8">
         {errorMsg && (
           <div className="mb-6 flex items-center justify-between gap-4 rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-700">
-            <span>{errorMsg}</span>
+            <span className="min-w-0 wrap-anywhere">{errorMsg}</span>
             <button
               onClick={() => setErrorMsg('')}
               className="text-xs font-semibold text-rose-800 hover:underline cursor-pointer"
@@ -667,7 +670,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
         )}
 
         {screen === 'new' && (
-          <div className="grid lg:grid-cols-12 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/80 shadow-sm p-8">
               <div className="flex items-center justify-between mb-6">
                 <div>
@@ -803,7 +806,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
                 </div>
                 <div>
                   <div className="text-slate-500">Goal</div>
-                  <div className="font-medium text-slate-800" dir="auto">
+                  <div className="font-medium text-slate-800 wrap-anywhere" dir="auto">
                     {goal || '—'}
                   </div>
                 </div>
@@ -832,7 +835,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
               <div className="flex items-center justify-between gap-4 mb-5">
                 <div>
                   <h1 className="text-2xl font-bold text-slate-900">Status &amp; History</h1>
-                  <p className="text-xs text-slate-500">Personal audit history for {session.email}</p>
+                  <p className="text-xs text-slate-500 wrap-anywhere">Personal audit history for {session.email}</p>
                 </div>
                 <button
                   onClick={() => void loadHistory()}
@@ -936,7 +939,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
         )}
 
         {screen === 'report' && auditFailed && (
-          <div className="bg-white rounded-2xl border border-rose-200 shadow-sm p-8" role="alert">
+          <div className="bg-white rounded-2xl border border-rose-200 shadow-sm p-8 wrap-anywhere" role="alert">
             <h1 className="text-2xl font-bold text-rose-700 mb-2">Audit failed</h1>
             <p className="text-sm text-slate-600">
               {reports.length === 0 ? 'No persona produced a report' : 'No persona completed the audit'}
@@ -1033,7 +1036,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
             )}
 
             {activeSummary && (
-              <div className="bg-indigo-50 border border-indigo-100 rounded-2xl p-4 mb-6 text-slate-800" dir="auto">
+              <div className="bg-indigo-50 border border-indigo-100 rounded-2xl p-4 mb-6 text-slate-800 wrap-anywhere" dir="auto">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-700 mb-1">
                   {Ico.bulb} AI Executive Summary
                 </div>
@@ -1188,7 +1191,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
               <div className="space-y-4">
                 <h2 className="text-lg font-bold text-slate-900">Step-by-Step Friction Breakdown</h2>
                 {filteredSteps.map((st) => (
-                  <div key={st.stepNumber} className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6">
+                  <div key={st.stepNumber} className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 wrap-anywhere">
                     <div className="flex items-center justify-between mb-3">
                       <div className="flex items-center gap-3">
                         <span className="w-8 h-8 rounded-full bg-indigo-50 text-indigo-700 flex items-center justify-center font-bold text-sm">
@@ -1201,7 +1204,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
                       </span>
                     </div>
 
-                    <div className="grid md:grid-cols-2 gap-4 text-sm mb-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm mb-3">
                       <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/60">
                         <div className="text-xs text-slate-500 font-semibold mb-1">Thought Process</div>
                         <p className="text-slate-700" dir="auto">
