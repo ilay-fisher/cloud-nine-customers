@@ -8,6 +8,8 @@ import { missingPersonas, noReportsMessage } from './api/polling'
 import { createSessionLife } from './api/session'
 import { applyResume, captureResume, type ResumePoint } from './media/resume'
 import { createMediaRefresher, mediaView, mergeReports, type MediaSnapshot } from './media/mediaRefresh'
+import { createImagePreloader, screenshotUrls } from './media/preload'
+import { ScreenshotImage } from './media/ScreenshotImage'
 
 type Screen = 'new' | 'status' | 'report' | 'admin'
 type AuthMode = 'signin' | 'signup' | 'confirm'
@@ -429,6 +431,14 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
   const shotView = mediaView(replayStep?.screenshotUrl, shotState)
   const videoState = activeVideoKey ? mediaStates[activeVideoKey] : undefined
   const videoView = mediaView(activeReport?.videoUrl, videoState)
+  // Fetch the replay screenshots before they are asked for, while the report is open.
+  const [preloader] = useState(() => createImagePreloader(() => new Image()))
+  useEffect(() => {
+    if (screen !== 'report') return
+    preloader.load(screenshotUrls(reports, activeReport?.personaId))
+    return preloader.stop
+  }, [preloader, screen, reports, activeReport?.personaId])
+
   const missing = missingPersonas(activeJobMeta?.personas, reports)
   const auditFailed = activeJobMeta !== null && isAuditFailed(reports)
   const failed = failedPersonas(reports)
@@ -1083,11 +1093,10 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
 
                   <div className="relative bg-slate-950 flex items-center justify-center min-h-[320px]">
                     {shotView === 'media' ? (
-                      <img
-                        key={`${replayStep.screenshotKey}:${shotState?.attempt ?? 0}`}
+                      <ScreenshotImage
+                        imageKey={`${replayStep.screenshotKey}:${shotState?.attempt ?? 0}`}
                         src={replayStep.screenshotUrl}
                         alt={`Step ${replayStep.stepNumber}`}
-                        className="w-full max-h-[520px] object-contain"
                         onError={() => activeJobMeta && media.fail(activeJobMeta.jobId, replayStep.screenshotKey)}
                       />
                     ) : (
