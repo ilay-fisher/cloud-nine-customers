@@ -22,8 +22,8 @@ Output: `out/reports/{jobId}/{personaId}/` → `step_N.png`, `session.webm`, `re
 (same keys as in S3, so the cloud upload is a 1:1 copy).
 
 ## Real LLM (later; the team uses the mock for now)
-Bedrock is **not** available in the student lab. Two hosted providers are wired up; **neither has been called
-for real yet** (tests use fake HTTP):
+Bedrock is **not** available in the student lab. Two hosted providers are wired up. `anthropic` has
+done one real run (2026-12-23, see `docs/PROGRESS.md`); **`gemini` has not been called for real yet**. Tests use fake HTTP:
 ```bash
 export ANTHROPIC_API_KEY=...         # Claude API, default model claude-haiku-5-5
 python run.py --llm anthropic --persona skeptical_buyer

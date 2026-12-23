@@ -26,6 +26,7 @@ pytest -q tests/test_gemini.py # one file
 | `test_review_fixes.py` | bad critiques, text-mode prompt, history, thinking tokens |
 | `test_settle.py` | screenshots after client-side navigation, the 3 s settle cap |
 | `test_mock_funnel.py` | the mock shopper adds a product before checkout |
+| `test_marker_prompt.py` | the prompts say the marker boxes are not part of the site, only when a screenshot is sent |
 | `test_housekeeping.py` | `.env.example` complete and docker-safe |
 | `test_e2e_mock.py` | full run on `demo_stub/` with the mock LLM, desktop + mobile: SoM, actions, video, report |
 

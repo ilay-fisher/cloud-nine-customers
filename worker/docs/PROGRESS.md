@@ -51,3 +51,13 @@
 - Non-numeric settings end as `FAILED`; a new or successful attempt removes the old `error`.
 - Fixed: successful runs were writing an `error` attribute. `anthropic` pinned to 2.25.0.
 - Reviewer defects fixed: trickling replies, lone surrogates, unwritable output folder, action fields and casing per contract, partly covered elements.
+
+## 2026-12-23: first real LLM run (Claude Haiku), CI green
+- `non_tech_user`, desktop, built `demo-site`, in Docker: checkout with one product in 4 steps, uxScore 64, 30.3 s,
+  exit 0, valid report. 5 calls, 11,202 input + 1,798 output tokens (about $0.002). The key is not in the output files.
+- Planted issues: the pale checkout button was found (HIGH). The hidden price filter was partly found (its link was
+  called faint, not hidden). The coupon field and the 9 px returns link were not mentioned. One run only.
+- Bug found: the model called the grey checkout button "brown", the colour of our own marker box, and the summary
+  repeated it. The prompts now say that the boxes are not part of the site. **Not re-checked with a real run yet.**
+- CI on GitHub (x86_64): 285 tests passing before this fix; 296 passing locally after it.
+- **Not verified:** real AWS, a real Gemini call, the Docker image on x86_64.

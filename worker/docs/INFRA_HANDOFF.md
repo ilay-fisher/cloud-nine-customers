@@ -1,7 +1,8 @@
 # Infra handoff: running the worker in AWS
 
 For the owner of `infra-backend/`. One container = one persona run. It starts, browses, writes its results and exits.
-**Tested:** locally in Docker (arm64, mock LLM) and against a fake S3/DynamoDB. **Not tested:** real AWS, LabRole, a real LLM call.
+**Tested:** locally in Docker (arm64) with the mock and once with Claude Haiku, and against a fake S3/DynamoDB. The tests also pass
+on x86_64 in GitHub Actions. **Not tested:** real AWS, LabRole, this image on x86_64, several real runs in parallel.
 
 ## 1. Environment variables
 
