@@ -241,6 +241,7 @@ Write-JsonFile $sfnDefPath @{
                 StartAt         = "RunPersonaWorker"
                 States          = @{
                     RunPersonaWorker = @{
+                        TimeoutSeconds = 420
                         Type       = "Task"
                         Resource   = "arn:aws:states:::ecs:runTask.sync"
                         Parameters = @{

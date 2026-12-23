@@ -1,4 +1,4 @@
-﻿{
+{
     "Comment":  "Cloud Nine Customers - Parallel Persona UX Testing Orchestrator",
     "QueryLanguage":  "JSONPath",
     "StartAt":  "RunPersonasInParallel",
@@ -78,7 +78,8 @@
                                                                                                                                  "Next":  "PersonaWorkerFailed"
                                                                                                                              }
                                                                                                                          ],
-                                                                                                               "End":  true
+                                                                                                               "End":  true,
+                                                                                                               "TimeoutSeconds":  420
                                                                                                            },
                                                                                       "PersonaWorkerFailed":  {
                                                                                                                   "Type":  "Pass",
