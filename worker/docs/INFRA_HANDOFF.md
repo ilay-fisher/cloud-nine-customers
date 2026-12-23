@@ -56,8 +56,15 @@ A killed or timed-out container cannot write `FAILED`. Add a `Catch` in Step Fun
 
 - **Size:** 1 vCPU, 2 GB. Measured peak was about 310 MB with 1 CPU and the mock LLM. Default ephemeral storage is enough.
 - **Image:** about 1.1 GB compressed, 3.8 GB on disk. Runs as non-root `pwuser`. No ports, no load balancer.
-- **Architecture:** Fargate defaults to `X86_64`. On an Apple-silicon Mac build with
-  `docker build --platform linux/amd64 worker/`, otherwise the task cannot start. The amd64 image builds, but Chromium
+- **Architecture:** Fargate defaults to `X86_64`, so the image must be `linux/amd64`, also when it is built on an
+  Apple-silicon Mac; otherwise the task cannot start. Build and push it as `infra-backend/deploy.ps1` does, with a
+  temporary buildx builder that does not unpack the base image (after `docker login` to ECR):
+
+      docker buildx create --name ux-worker --driver docker-container
+      docker buildx build --builder ux-worker --platform linux/amd64 --provenance=false --tag <ECR_REPO_URI>:latest --push worker/
+      docker buildx rm ux-worker
+
+  The amd64 image builds on the Mac, but Chromium
   crashed in it on the Mac under QEMU emulation, so make its first run in AWS with `LLM_PROVIDER=mock`. CI does run the
   worker tests on real x86_64 with the same base image. Alternative: an arm64 image with `runtimePlatform: ARM64`.
 - **Task role (`LabRole`):** `s3:PutObject` on `reports/*` and `dynamodb:UpdateItem` on the table.

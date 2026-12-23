@@ -436,7 +436,18 @@ $haveRoutes = @((Invoke-Aws @("apigatewayv2", "get-routes", "--api-id", $apiId, 
 foreach ($r in $routes) {
     if ($haveRoutes -cnotcontains $r.Key) {
         $intId = Invoke-Aws @("apigatewayv2", "create-integration", "--api-id", $apiId, "--integration-type", "AWS_PROXY", "--integration-uri", $r.FnArn, "--payload-format-version", "2.0", "--region", $Region, "--query", "IntegrationId", "--output", "text")
-        Invoke-Aws @("apigatewayv2", "create-route", "--api-id", $apiId, "--route-key", $r.Key, "--authorization-type", "JWT", "--authorizer-id", $authId, "--target", "integrations/$intId", "--region", $Region) -IgnoreError "already exists" | Out-Null
+        try {
+            Invoke-Aws @("apigatewayv2", "create-route", "--api-id", $apiId, "--route-key", $r.Key, "--authorization-type", "JWT", "--authorizer-id", $authId, "--target", "integrations/$intId", "--region", $Region) -IgnoreError "already exists" | Out-Null
+        } catch {
+            # without its route the new integration would stay unused: the next run creates another one
+            $routeError = $_
+            try {
+                Invoke-Aws @("apigatewayv2", "delete-integration", "--api-id", $apiId, "--integration-id", $intId, "--region", $Region) | Out-Null
+            } catch {
+                Write-Warning "Could not delete the unused API integration $intId."
+            }
+            throw $routeError
+        }
     }
     Invoke-Aws @("lambda", "add-permission", "--function-name", $r.FnName, "--statement-id", "apigw-$apiId", "--action", "lambda:InvokeFunction", "--principal", "apigateway.amazonaws.com", "--source-arn", "arn:aws:execute-api:${Region}:${accountId}:${apiId}/*/*", "--region", $Region) -IgnoreError "already exists" | Out-Null
 }

@@ -1,8 +1,8 @@
 # Tests for infra-backend/ and aws-export/. Fake AWS only: no credentials, nothing is deployed.
 name: infra tests
 on:
-  push: {paths: ["infra-backend/**", "aws-export/**", "worker/Dockerfile", "worker/requirements.txt", ".gitattributes", ".github/workflows/infra-tests.yml"]}
-  pull_request: {paths: ["infra-backend/**", "aws-export/**", "worker/Dockerfile", "worker/requirements.txt", ".gitattributes", ".github/workflows/infra-tests.yml"]}
+  push: {paths: ["infra-backend/**", "aws-export/**", "worker/Dockerfile", "worker/requirements.txt", "worker/run.py", "worker/ux_agent/**", "worker/.dockerignore", ".gitattributes", ".github/workflows/infra-tests.yml"]}
+  pull_request: {paths: ["infra-backend/**", "aws-export/**", "worker/Dockerfile", "worker/requirements.txt", "worker/run.py", "worker/ux_agent/**", "worker/.dockerignore", ".gitattributes", ".github/workflows/infra-tests.yml"]}
 permissions: {contents: read}
 jobs:
   lambdas:
