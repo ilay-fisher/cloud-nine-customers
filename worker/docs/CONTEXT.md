@@ -34,8 +34,8 @@ Worker additions (tell the frontend): `status` is `COMPLETED` or `FAILED`; `acti
 `action.value` appears only for type/select/scroll; `videoKey` is `null` if recording failed.
 `debug.json` (stop reason, scores, timings) sits next to the report and is not part of the contract.
 
-## DynamoDB (to confirm with infra owner)
-Table `JobsTable`, PK `jobId`, SK `metadata` | `personaId`. Worker writes on its persona row:
+## DynamoDB (confirmed by the infra owner)
+Table `CloudNineJobs`, partition key `jobId`, sort key `itemType`: `METADATA` | `PERSONA#<personaId>`. Worker writes on its persona row:
 `status` RUNNING → COMPLETED/FAILED, `updatedAt` (N), `uxScore` (N), `reportKey` (S), and on FAILED `error` (S, one line).
 After an upload failure there is no `reportKey`. A new run of the same row removes `error`.
-The worker currently assumes the sort key attribute is named `SK`: **confirm**.
+The worker never writes the `METADATA` row. The API Lambdas find persona rows by the `PERSONA#` prefix.

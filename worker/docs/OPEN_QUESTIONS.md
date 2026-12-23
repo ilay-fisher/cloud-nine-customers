@@ -3,7 +3,7 @@ Answered 2026-12-13: Python ✔, Bedrock ✘ (use Gemini; mock for now), uxScore
 
 Still open:
 1. GitHub: org name + repo link (Tal Vaizbord should be an owner)
-2. DynamoDB sort key attribute name (`SK`?) and final env var names: ask infra owner
+2. ~~DynamoDB sort key and env var names~~ → `itemType` = `PERSONA#<personaId>`, `S3_BUCKET`, `JOBS_TABLE` (2026-12-23)
 3. Which hosted provider for the PoC (`anthropic` or `gemini`), `claude-haiku-5-5` is confirmed by a real call, the Gemini names are not
 4. Does the Learner Lab Fargate setup have outbound internet (needed to call the LLM API)?
 5. ~~Dockerfile default provider~~ → `mock` (2026-12-23)

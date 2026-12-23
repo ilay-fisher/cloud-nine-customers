@@ -38,7 +38,7 @@ The report holds S3 **keys**, not URLs. Keep the bucket private; the API should 
 
 ## 3. DynamoDB
 
-Partition key `jobId` (S), sort key `SK` (S) = the persona id. **Please confirm the name `SK`.**
+Partition key `jobId` (S), sort key `itemType` (S) = `PERSONA#<personaId>`, for example `PERSONA#non_tech_user`.
 
 | Attribute | Type | When |
 |---|---|---|
@@ -48,7 +48,7 @@ Partition key `jobId` (S), sort key `SK` (S) = the persona id. **Please confirm 
 | `reportKey` | S | at the end; missing if the upload failed (a `FAILED` write removes an older one, and `uxScore`) |
 | `error` | S | only on `FAILED`, one line; removed on a new run |
 
-The worker uses `UpdateItem`, so your own attributes on the row are kept. It never touches the `metadata` row: the API or
+The worker uses `UpdateItem`, so your own attributes on the row are kept. It never touches the `METADATA` row: the API or
 Step Functions must create the job and mark it finished.
 A killed or timed-out container cannot write `FAILED`. Add a `Catch` in Step Functions that sets it, or the row stays `RUNNING`.
 
@@ -90,7 +90,7 @@ Bedrock is not needed.
 
 ## 7. Please confirm
 
-1. The sort key name `SK`, the bucket name and the table name.
+1. ~~Sort key, bucket and table names~~: `itemType`; the names come from `S3_BUCKET` and `JOBS_TABLE`.
 2. Outbound internet works from Fargate in the Learner Lab.
 3. LabRole covers the permissions in section 4.
 4. The public URL of the demo shop.

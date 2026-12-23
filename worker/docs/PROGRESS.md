@@ -66,3 +66,7 @@
 - Default `MAX_RUNTIME_SECONDS` 150 → 100: the 180 s limit also counts Fargate start-up and the image pull.
 - The Docker image defaults to `LLM_PROVIDER=mock`, so it runs without a key; a mock run logs a warning.
 - 303 tests passing locally. **Not verified:** real Fargate start-up time, the rebuilt image, a real LLM run at 100 s.
+
+## 2026-12-23: DynamoDB key matches the infra
+- The worker writes `itemType` = `PERSONA#<personaId>`. With the old key every status write failed against the real table schema, so the job would have ended `FAILED` with no reports.
+- 304 tests passing locally. **Not verified:** a run in real AWS with this image.
