@@ -46,7 +46,6 @@
                                                               "logDriver":  "awslogs",
                                                               "options":  {
                                                                               "awslogs-group":  "/ecs/cloud-nine-worker-task",
-                                                                              "awslogs-create-group":  "true",
                                                                               "awslogs-region":  "us-east-1",
                                                                               "awslogs-stream-prefix":  "ecs"
                                                                           },

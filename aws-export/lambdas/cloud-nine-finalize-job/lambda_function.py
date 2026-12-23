@@ -1,9 +1,13 @@
 # Features: F09 Compute final UX score & prepare SNS email summary
+# A killed or timed-out worker cannot write its own status, so this function marks every persona
+# that has not finished as FAILED before summing up the job.
 import os
+import time
 from datetime import datetime, timezone
 from decimal import Decimal
 import boto3
 from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
 
 dynamodb = boto3.resource("dynamodb", region_name="us-east-1")
 TABLE_NAME = os.environ["TABLE_NAME"]
@@ -11,6 +15,31 @@ FRONTEND_URL = os.environ.get(
     "FRONTEND_URL",
     "http://cloud-nine-frontend-tti-2026.s3-website-us-east-1.amazonaws.com",
 )
+FINISHED = ("COMPLETED", "FAILED")
+
+
+def mark_failed(table, job_id, item_type):
+    """Writes FAILED on a persona row that has not finished (creating it if missing) and returns
+    the row. A row the worker finished in the meantime is returned unchanged."""
+    key = {"jobId": job_id, "itemType": item_type}
+    try:
+        return table.update_item(
+            Key=key,
+            UpdateExpression="SET #s = :failed, #e = :error, updatedAt = :now REMOVE uxScore, reportKey",
+            ConditionExpression="attribute_not_exists(#s) OR NOT #s IN (:completed, :failed)",
+            ExpressionAttributeNames={"#s": "status", "#e": "error"},
+            ExpressionAttributeValues={
+                ":completed": "COMPLETED",
+                ":failed": "FAILED",
+                ":error": "The worker did not finish (stopped, timed out or failed to start)",
+                ":now": int(time.time()),
+            },
+            ReturnValues="ALL_NEW",
+        )["Attributes"]
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+        return table.get_item(Key=key, ConsistentRead=True)["Item"]
 
 
 def lambda_handler(event, context):
@@ -19,14 +48,20 @@ def lambda_handler(event, context):
         raise ValueError("jobId is required")
 
     table = dynamodb.Table(TABLE_NAME)
-    result = table.query(KeyConditionExpression=Key("jobId").eq(job_id))
+    result = table.query(KeyConditionExpression=Key("jobId").eq(job_id), ConsistentRead=True)
     items = result.get("Items", [])
 
     meta = next((i for i in items if i.get("itemType") == "METADATA"), {})
-    personas = [
-        item for item in items
+    rows = {
+        item["itemType"]: item for item in items
         if str(item.get("itemType", "")).startswith("PERSONA#")
-    ]
+    }
+    requested = [f"PERSONA#{p}" for p in meta.get("personas") or []] or list(rows)
+    for item_type in set(requested) | set(rows):
+        if rows.get(item_type, {}).get("status") not in FINISHED:
+            print(f"[Finalize] job={job_id} {item_type} did not finish, marking FAILED")
+            rows[item_type] = mark_failed(table, job_id, item_type)
+    personas = [rows[item_type] for item_type in requested]
     completed = [p for p in personas if p.get("status") == "COMPLETED"]
     scores = [float(p["uxScore"]) for p in completed if p.get("uxScore") is not None]
 

@@ -88,12 +88,15 @@ def lambda_handler(event, context):
         persona_id = row["itemType"].split("#", 1)[1]
         report_data = None
         for prefix in ("reports", "jobs"):
+            key = f"{prefix}/{job_id}/{persona_id}/report.json"
             try:
-                obj = s3.get_object(Bucket=REPORTS_BUCKET, Key=f"{prefix}/{job_id}/{persona_id}/report.json")
+                obj = s3.get_object(Bucket=REPORTS_BUCKET, Key=key)
                 report_data = json.loads(obj["Body"].read().decode("utf-8"))
                 break
-            except Exception:
-                continue
+            except s3.exceptions.NoSuchKey:
+                continue  # not written yet, or stored under the other prefix
+            except Exception as exc:  # one unreadable report must not hide the others
+                print(f"[GetJob] report not read: job={job_id} persona={persona_id} key={key} error={exc}")
         if report_data:
             reports.append(attach_presigned_urls(report_data))
 
