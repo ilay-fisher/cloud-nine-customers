@@ -1097,7 +1097,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
                     </span>
                   </div>
 
-                  <div className="px-4 py-2.5 bg-slate-900 border-t border-slate-800 text-xs text-slate-200" dir="auto">
+                  <div className="px-4 py-2.5 bg-slate-900 border-t border-slate-800 text-xs text-slate-200 wrap-anywhere" dir="auto">
                     {replayStep.thought}
                   </div>
 
