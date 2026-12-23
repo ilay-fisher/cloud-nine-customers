@@ -1,7 +1,7 @@
 // Tests for session expiry handling and audits that produced no reports.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createExpiry, SessionExpiredError } from '../src/api/session.ts'
+import { createExpiry, createSessionLife, SESSION_EXPIRED, SessionExpiredError } from '../src/api/session.ts'
 import { noReportsMessage } from '../src/api/polling.ts'
 
 test('a 401 for the current token clears the session', () => {
@@ -25,4 +25,23 @@ test('a finished job with no reports says so and names the personas', () => {
 
 test('only a running job is "not available yet"', () => {
   assert.equal(noReportsMessage('RUNNING', 'j1', ['A']), 'No reports available yet for j1.')
+})
+
+test('a session ends once, with its notice', () => {
+  const notices: string[] = []
+  const life = createSessionLife((n) => notices.push(n), () => false)
+  life.endIfSignedOut()
+  life.endIfSignedOut()
+  life.end()
+  assert.deepEqual(notices, [SESSION_EXPIRED])
+  assert.equal(life.isOver(), true)
+})
+
+test('a replaced dashboard cannot end the next session', () => {
+  const notices: string[] = []
+  const life = createSessionLife((n) => notices.push(n), () => false)
+  life.mount()()
+  life.endIfSignedOut()
+  assert.deepEqual(notices, [])
+  assert.equal(life.isOver(), true)
 })

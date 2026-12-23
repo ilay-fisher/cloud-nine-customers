@@ -1,6 +1,7 @@
 // Features: F01 Cognito Auth, F02 RBAC Scope, F03 Create, F05 List, F06 Reports, F07 Delete
 import type { JobRequest, Report, PersonaId } from '../types'
 import { pollForReports } from './polling'
+import { createExpiry } from './session'
 
 const API_URL = (import.meta.env.VITE_API_URL || 'https://0yr75qeir3.execute-api.us-east-1.amazonaws.com').replace(/\/$/, '')
 const REGION = import.meta.env.VITE_AWS_REGION || 'us-east-1'
@@ -106,16 +107,16 @@ function authHeaders(): Record<string, string> {
   return headers
 }
 
+const expired = createExpiry(() => authHeaders().Authorization, signOut)
+
 export async function listJobs(scope: 'mine' | 'all' = 'mine'): Promise<JobsListResponse> {
   const qs = scope === 'all' ? '?scope=all' : '?scope=mine'
+  const headers = authHeaders()
   const res = await fetch(`${API_URL}/jobs${qs}`, {
     method: 'GET',
-    headers: authHeaders(),
+    headers,
   })
-  if (res.status === 401) {
-    signOut()
-    throw new Error('Session expired. Please sign in again.')
-  }
+  if (res.status === 401) throw expired(headers.Authorization)
   const data = await res.json()
   if (!res.ok) {
     throw new Error(data.error || `Failed to load history (${res.status})`)
@@ -128,31 +129,27 @@ export async function listJobs(scope: 'mine' | 'all' = 'mine'): Promise<JobsList
 }
 
 export async function getJobReports(jobId: string): Promise<Report[]> {
+  const headers = authHeaders()
   const res = await fetch(`${API_URL}/jobs/${encodeURIComponent(jobId)}`, {
     method: 'GET',
-    headers: authHeaders(),
+    headers,
   })
-  if (res.status === 401) {
-    signOut()
-    throw new Error('Session expired. Please sign in again.')
-  }
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data.error || `Failed to load report (${res.status})`)
+  if (res.status === 401) throw expired(headers.Authorization)
+  const data = await res.json().catch(() => null)
+  if (!res.ok || !data) {
+    throw new Error(data?.error || `Failed to load report (${res.status})`)
   }
   return Array.isArray(data.reports) ? data.reports : []
 }
 
 export async function submitJob(req: JobRequest): Promise<{ jobId: string }> {
+  const headers = authHeaders()
   const res = await fetch(`${API_URL}/jobs`, {
     method: 'POST',
-    headers: authHeaders(),
+    headers,
     body: JSON.stringify(req),
   })
-  if (res.status === 401) {
-    signOut()
-    throw new Error('Session expired. Please sign in again.')
-  }
+  if (res.status === 401) throw expired(headers.Authorization)
   const data = await res.json()
   if (!res.ok) {
     throw new Error(data.error || `Failed to create job (${res.status})`)
@@ -160,20 +157,22 @@ export async function submitJob(req: JobRequest): Promise<{ jobId: string }> {
   return { jobId: data.jobId }
 }
 
-export async function pollReports(jobId: string, personas: PersonaId[]): Promise<Report[]> {
+export async function pollReports(
+  jobId: string,
+  personas: PersonaId[],
+  isCancelled?: () => boolean,
+): Promise<Report[]> {
   return pollForReports(async () => {
+    const headers = authHeaders()
     const res = await fetch(`${API_URL}/jobs/${encodeURIComponent(jobId)}`, {
       method: 'GET',
-      headers: authHeaders(),
+      headers,
     })
-    if (res.status === 401) {
-      signOut()
-      throw new Error('Session expired. Please sign in again.')
-    }
+    if (res.status === 401) throw expired(headers.Authorization)
     if (!res.ok) return null
     const data = await res.json()
     return { status: data.status, reports: Array.isArray(data.reports) ? data.reports : [] }
-  }, personas.length)
+  }, personas.length, undefined, isCancelled)
 }
 
 export async function getReport(jobId: string, personaId: PersonaId): Promise<Report> {
@@ -188,14 +187,12 @@ export async function getReport(jobId: string, personaId: PersonaId): Promise<Re
 export async function deleteJob(
   jobId: string,
 ): Promise<{ deleted: boolean; deletedDbItems: number; deletedS3Objects: number }> {
+  const headers = authHeaders()
   const res = await fetch(`${API_URL}/jobs/${encodeURIComponent(jobId)}`, {
     method: 'DELETE',
-    headers: authHeaders(),
+    headers,
   })
-  if (res.status === 401) {
-    signOut()
-    throw new Error('Session expired. Please sign in again.')
-  }
+  if (res.status === 401) throw expired(headers.Authorization)
   const data = await res.json()
   if (!res.ok) {
     throw new Error(data.error || `Failed to delete job (${res.status})`)

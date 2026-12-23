@@ -1,6 +1,7 @@
 // Features: F06 Report & Media. Recovery for expired presigned media URLs.
 // The reports bucket is private, so screenshots and video only load through the
 // short-lived URLs returned by GET /jobs/{id}. A load error refetches them once.
+import { describeError, SessionExpiredError } from '../api/session.ts'
 import type { Report } from '../types.ts'
 
 /** A second failure within this window of a refresh is treated as permanent. */
@@ -11,15 +12,18 @@ export interface MediaState {
   status: 'ok' | 'refreshing' | 'failed'
   /** Bumped on each refresh so the element remounts even if the URL is unchanged. */
   attempt: number
+  /** Why the last refresh failed, safe to display. */
+  error?: string
 }
 
 export type MediaSnapshot = Record<string, MediaState | undefined>
 
 interface MediaRefresherDeps {
   fetchReports: (jobId: string) => Promise<Report[]>
-  apply: (fresh: Report[]) => void
+  apply: (fresh: Report[], failedKeys: ReadonlySet<string>) => void
   onChange: (snapshot: MediaSnapshot) => void
   onError: (error: unknown) => void
+  log?: (message: string) => void
   now?: () => number
 }
 
@@ -27,15 +31,15 @@ interface MediaRefresherDeps {
  * Coordinates URL refreshes for the report on screen: simultaneous failures share
  * one request, and responses that predate reset() are never applied.
  */
-export function createMediaRefresher({ fetchReports, apply, onChange, onError, now = Date.now }: MediaRefresherDeps) {
+export function createMediaRefresher({ fetchReports, apply, onChange, onError, log = console.error, now = Date.now }: MediaRefresherDeps) {
   let states: MediaSnapshot = {}
   let refreshedAt: Record<string, number> = {}
   let waiting = new Set<string>()
   let inFlight = false
   let epoch = 0
 
-  const set = (key: string, status: MediaState['status'], bump = 0) => {
-    states = { ...states, [key]: { status, attempt: (states[key]?.attempt ?? 0) + bump } }
+  const set = (key: string, status: MediaState['status'], bump = 0, error?: string) => {
+    states = { ...states, [key]: { status, attempt: (states[key]?.attempt ?? 0) + bump, ...(error ? { error } : {}) } }
     onChange(states)
   }
 
@@ -48,16 +52,21 @@ export function createMediaRefresher({ fetchReports, apply, onChange, onError, n
     try {
       const fresh = await fetchReports(jobId)
       if (startedAt !== epoch) return
-      apply(fresh)
+      apply(fresh, new Set(waiting))
       for (const k of waiting) {
         refreshedAt[k] = now()
         set(k, 'ok', 1)
       }
     } catch (error) {
+      let reason: string | undefined
+      if (!(error instanceof SessionExpiredError)) {
+        reason = describeError(error)
+        log(`Media URL refresh failed for job ${jobId}: ${reason}`)
+      }
       // Reported even when stale: an expired session must still reach the login screen.
       onError(error)
       if (startedAt !== epoch) return
-      for (const k of waiting) set(k, 'failed')
+      for (const k of waiting) set(k, 'failed', 0, reason)
     }
     waiting = new Set()
     inFlight = false
@@ -91,10 +100,18 @@ export function createMediaRefresher({ fetchReports, apply, onChange, onError, n
   }
 }
 
-/** Takes fresh reports by persona, keeping any persona the response did not include. */
-export function mergeReports(previous: Report[], fresh: Report[]): Report[] {
+/**
+ * Takes fresh reports by persona, keeping any persona the response did not include.
+ * A video URL is replaced only if it failed, so a working player is not reloaded.
+ */
+export function mergeReports(previous: Report[], fresh: Report[], failedKeys: ReadonlySet<string> = new Set()): Report[] {
   const byPersona = new Map(fresh.map((r) => [r.personaId, r]))
-  const kept = previous.map((r) => byPersona.get(r.personaId) ?? r)
+  const kept = previous.map((old) => {
+    const next = byPersona.get(old.personaId)
+    if (!next) return old
+    const keepVideo = old.videoUrl && old.videoKey === next.videoKey && !failedKeys.has(old.videoKey ?? '')
+    return keepVideo ? { ...next, videoUrl: old.videoUrl } : next
+  })
   const added = fresh.filter((r) => !previous.some((p) => p.personaId === r.personaId))
   return [...kept, ...added]
 }
