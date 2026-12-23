@@ -1,5 +1,5 @@
 // Features: F01 Auth, F02 RBAC, F03 Create & Validation, F05 History, F06 Report & Media, F07 Delete, F08 Admin Panel
-import { useState, useEffect, useRef, type ReactNode, type FormEvent } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, type ReactNode, type FormEvent } from 'react'
 import type { Report, PersonaId, JobRequest } from './types'
 import { PERSONAS } from './types'
 import * as api from './api/jobsApi'
@@ -189,6 +189,13 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
   // The single way a session ends: sign-out and every expiry path.
   const [life] = useState(() => createSessionLife(onSessionEnd, () => api.getSavedSession() !== null))
   useEffect(() => life.mount(), [life])
+
+  // A different screen, or another job's report, opens at the top. A layout
+  // effect runs before paint, so the old scroll position is never shown.
+  const view = !session ? 'auth' : screen === 'report' ? `report:${activeJobMeta?.jobId ?? ''}` : screen
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0)
+  }, [view])
 
   const [media] = useState(() =>
     createMediaRefresher({
