@@ -584,7 +584,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <header className="sticky top-0 z-10 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
+      <header className="md:sticky md:top-0 z-10 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
         <div className="max-w-6xl mx-auto px-6 py-3 sm:py-4 flex items-center justify-between gap-3 sm:gap-4 flex-wrap">
           <div className="flex items-center gap-3 whitespace-nowrap">
             <div className="w-9 h-9 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold">
