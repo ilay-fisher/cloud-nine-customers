@@ -21,7 +21,7 @@ def _keys(s3):
 
 
 def _row(ddb, job, persona):
-    return ddb.get_item(TableName=TABLE, Key={"jobId": {"S": job}, "SK": {"S": persona}}).get("Item")
+    return ddb.get_item(TableName=TABLE, Key={"jobId": {"S": job}, "itemType": {"S": f"PERSONA#{persona}"}}).get("Item")
 
 
 def _wrap_uploads(monkeypatch, fail_suffix=None):

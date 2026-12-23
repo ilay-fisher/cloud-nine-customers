@@ -22,7 +22,7 @@ PROVIDERS = {"gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY", "anthropic"
 
 
 def _row(ddb, job, persona="non_tech_user"):
-    return ddb.get_item(TableName=TABLE, Key={"jobId": {"S": job}, "SK": {"S": persona}}).get("Item", {})
+    return ddb.get_item(TableName=TABLE, Key={"jobId": {"S": job}, "itemType": {"S": f"PERSONA#{persona}"}}).get("Item", {})
 
 
 def _leaks(text, key):
