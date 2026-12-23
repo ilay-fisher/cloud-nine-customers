@@ -9,7 +9,7 @@
 2. **Docker Desktop** פועל ברקע (דרוש לבנייה והעלאה של האימג' של ה-Worker ל-ECR).
 3. **Node.js 20+** ו-**npm** מותקנים במחשב (לבניית ה-Frontend ואתר הדמו).
 4. **PowerShell 5.1+** (ב-Windows).
-5. **מפתח Gemini API** תקף (מ-Google AI Studio).
+5. **מפתח Gemini API** תקף (מ-Google AI Studio). לא נדרש בהתקנה עם `-LlmProvider mock`.
 6. בחשבון AWS קיימים Default VPC עם לפחות שני Subnets ציבוריים ו-IAM Role בשם `LabRole` (בחשבון AWS רגיל שאינו Learner Lab, יש ליצור Role בשם `LabRole` או לעדכן את המשתנה `$roleArn` ב-`deploy.ps1` ל-Role עם הרשאות Lambda, ECS, DynamoDB, S3, Step Functions ו-SNS).
 
 ---
@@ -41,11 +41,34 @@
 ---
 
 ## שלב 2: הרצת סקריפט ההתקנה האוטומטי
-מתוך PowerShell, היכנסו לתיקיית `infra-backend` והריצו את הסקריפט עם מפתח ה-Gemini (ואופציונלית כתובת מייל לקבלת התראות סיום מ-SNS):
+מתוך PowerShell, היכנסו לתיקיית `infra-backend` והריצו את הסקריפט עם מפתח ה-Gemini ועם סיסמאות לשני משתמשי הבדיקה:
 
     Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
     cd "<PATH_TO_PROJECT>\infra-backend"
-    .\deploy.ps1 -GeminiApiKey "<YOUR_GEMINI_API_KEY>" -NotificationEmail "<YOUR_EMAIL>"
+    .\deploy.ps1 -GeminiApiKey '<YOUR_GEMINI_API_KEY>' -AdminPassword '<ADMIN_PASSWORD>' -UserPassword '<USER_PASSWORD>' -NotificationEmail '<YOUR_EMAIL>'
+
+`-AdminPassword` ו-`-UserPassword` הם חובה, ו-`-GeminiApiKey` חובה כשהספק הוא `gemini` (ברירת המחדל). הסיסמאות צריכות לעמוד במדיניות ברירת המחדל של Cognito: לפחות 8 תווים, עם אות גדולה, אות קטנה, ספרה ותו מיוחד.
+
+שאר הפרמטרים אופציונליים: `-NotificationEmail` (כתובת לקבלת התראות סיום מ-SNS), `-AdminEmail`, `-UserEmail`, `-LlmProvider`, `-GeminiModel`, `-SkipDocker` ו-`-Region`. את `-Region` השאירו על `us-east-1`, כי פונקציות ה-Lambda כתובות לאזור הזה.
+
+### התקנה בלי מפתח (`mock`)
+כדי לבדוק שהתשתית עובדת בלי מפתח Gemini:
+
+    .\deploy.ps1 -LlmProvider mock -AdminPassword '<ADMIN_PASSWORD>' -UserPassword '<USER_PASSWORD>'
+
+במצב הזה לא נשמר מפתח ב-SSM, והממצאים והציונים בדוחות **מדומים** (simulated): הם לא תוצאה של בדיקה אמיתית של האתר, ואין להציג אותם ככאלה. למעבר ל-Gemini מריצים שוב את הסקריפט עם `-GeminiApiKey`.
+
+### הרצה מתוך AWS CloudShell
+ב-CloudShell משתמשים ב-PowerShell 7 (`pwsh`), ואין צורך להגדיר Credentials. בתיקיית הבית יש מעט מקום פנוי (בערך 900MB), ולכן עובדים תחת `/tmp`:
+
+    cd /tmp
+    git clone https://github.com/ilay-fisher/cloud-nine-customers.git
+    cd cloud-nine-customers/infra-backend
+    pwsh
+    $env:npm_config_cache = '/tmp/npm-cache'
+    ./deploy.ps1 -LlmProvider mock -AdminPassword '<ADMIN_PASSWORD>' -UserPassword '<USER_PASSWORD>'
+
+האימג' של ה-Worker תופס בערך 3.8GB, ולכן הבנייה וההעלאה נמשכות כמה דקות. אם הסשן מתנתק, מתחברים מחדש ומריצים שוב את אותן הפקודות (אם `/tmp` נמחק, משכפלים מחדש). הסקריפט מדלג על מה שכבר קיים. ההרצה ב-CloudShell עדיין לא נבדקה בחשבון אמיתי.
 
 ### מה הסקריפט מקים אוטומטית:
 1. טבלת **DynamoDB** בשם `CloudNineJobs` (`jobId` + `itemType`).
@@ -73,5 +96,26 @@
 
 ## פתרון תקלות נפוצות
 * **שגיאת Docker בזמן Push:** ודאו ש-Docker Desktop פתוח ומחובר לפני הרצת הסקריפט. אם האימג' כבר הועלה בעבר ורוצים לעדכן רק תשתית/Frontend, אפשר להריץ עם הדגל `-SkipDocker`.
-* **שגיאת הרשאות ב-S3 Policy:** קורה לפעמים בגלל עיכוב קצר אחרי פתיחת Public Access Block — פשוט מריצים שוב את `deploy.ps1` (הסקריפט אידמפוטנטי ומדלג על מה שכבר קיים).
+* **שגיאת `AccessDenied` ב-`PutBucketPolicy`:** מדיניות ציבורית מוגדרת רק לבאקטים של ה-Frontend ושל אתר הדמו, ובאקט הדוחות נשאר חסום לגמרי. אם השגיאה מופיעה, בדקו אם מופעל בחשבון Block Public Access ברמת החשבון כולו. ייתכן גם עיכוב של כמה שניות, ואז הרצה חוזרת של `deploy.ps1` מספיקה.
 * **לא מגיע מייל סיום:** ודאו שלחצתם על קישור ה-`Confirm subscription` במייל שנשלח מ-Amazon SNS.
+
+---
+
+## בדיקה של ריצה אחת: `verify-job.ps1`
+אחרי שהרצתם בדיקה באתר, אפשר לוודא מול AWS שהיא נשמרה כמו שצריך. את מזהה הבדיקה (`job-...`) לוקחים מהדשבורד:
+
+    .\verify-job.ps1 -JobId '<JOB_ID>'
+
+הסקריפט רק קורא נתונים ולא משנה כלום. הוא מדפיס `PASS` או `FAIL` לכל בדיקה:
+1. יש שורת `METADATA` לבדיקה ב-`CloudNineJobs`.
+2. לכל פרסונה שנבחרה יש שורת `PERSONA#` במצב `COMPLETED`, עם `uxScore` ו-`reportKey`.
+3. לכל שורה שהושלמה קיים `report.json` ב-S3.
+4. הגישה הציבורית לבאקט הדוחות חסומה. שם הבאקט נלקח מהגדרות ה-Lambda `cloud-nine-get-job`.
+5. בקבוצת הלוגים `/ecs/cloud-nine-worker-task` יש stream מאז תחילת הבדיקה.
+
+אם בדיקה אחת לפחות נכשלה, הסקריפט מסתיים עם קוד יציאה 1. באזור שאינו `us-east-1` מוסיפים `-Region`.
+
+---
+
+## סודות והיסטוריית Git
+מפתחות וסיסמאות מעבירים לסקריפט כפרמטרים בלבד, ולא שומרים אותם בקבצים. ערכים שנשמרו בעבר בקבצי הפרויקט עדיין קיימים בהיסטוריית Git, גם אחרי שהוסרו מהגרסה הנוכחית, והמאגר ציבורי. לכן סיסמה שהופיעה שם ונמצאת בשימוש בחשבון קיים צריך להחליף בחשבון עצמו, למשל בהרצה חוזרת של `deploy.ps1` עם סיסמאות חדשות.

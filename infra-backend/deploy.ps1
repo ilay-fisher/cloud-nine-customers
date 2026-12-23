@@ -1,9 +1,12 @@
 # CloudNine UX - Automated AWS Deployment Script (Clean Account)
 # Covers Features: F01-F10 (Full Serverless + ECS Fargate Stack)
+# Runs on Windows PowerShell 5.1 and on PowerShell 7 (also Linux, e.g. AWS CloudShell). Safe to rerun.
+# -LlmProvider mock installs without an API key; the worker's findings are then simulated.
 
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$GeminiApiKey,
+    [string]$GeminiApiKey = "",
+    [ValidateSet("gemini", "mock")]
+    [string]$LlmProvider = "gemini",
     [string]$Region = "us-east-1",
     [string]$GeminiModel = "gemini-3.5-flash-lite",
     [string]$NotificationEmail = "",
@@ -15,9 +18,13 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$LlmProvider = $LlmProvider.ToLower()
+if ($LlmProvider -eq "gemini" -and -not $GeminiApiKey) {
+    throw "-GeminiApiKey is required with -LlmProvider gemini. To install without a key use -LlmProvider mock."
+}
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $root = Split-Path -Parent $PSScriptRoot
-$tmp  = Join-Path $env:TEMP "cloud-nine-deploy"
+$tmp  = Join-Path ([System.IO.Path]::GetTempPath()) "cloud-nine-deploy"
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 
 function Write-JsonFile($path, $obj) {
@@ -25,17 +32,35 @@ function Write-JsonFile($path, $obj) {
     [System.IO.File]::WriteAllText($path, $json, $utf8NoBom)
 }
 
+# Returns the CLI's stdout only; "" when an -AllowFail call fails. Secrets are masked in the error.
 function Invoke-Aws($argsList, [switch]$AllowFail) {
-    $out = & aws @argsList 2>&1
-    if ($LASTEXITCODE -ne 0 -and -not $AllowFail) {
-        throw "AWS CLI failed: aws $($argsList -join ' ')`n$out"
+    # For this call only: under "Stop", Windows PowerShell 5.1 turns redirected native stderr
+    # into a terminating error, which would abort even -AllowFail calls.
+    $ErrorActionPreference = "Continue"
+    $out = @(& aws @argsList 2>&1)
+    if ($LASTEXITCODE -ne 0) {
+        if ($AllowFail) { return "" }
+        $message = "AWS CLI failed: aws $($argsList -join ' ')`n" + (($out | ForEach-Object { "$_" }) -join "`n")
+        for ($i = 0; $i -lt $argsList.Count - 1; $i++) {
+            if ($argsList[$i] -in "--value", "--password") {
+                $message = $message.Replace([string]$argsList[$i + 1], "***")
+            }
+        }
+        throw $message
     }
-    return ($out -join "`n").Trim()
+    $stdout = $out | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }
+    return ($stdout -join "`n").Trim()
 }
 
-if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue) -and (Test-Path "$env:ProgramFiles\nodejs\npm.cmd")) {
-    $env:Path = "$env:ProgramFiles\nodejs;$env:Path"
+function Assert-LastExit($step) {
+    if ($LASTEXITCODE -ne 0) { throw "$step failed." }
 }
+
+if ($env:ProgramFiles -and -not (Get-Command npm.cmd -ErrorAction SilentlyContinue) -and (Test-Path (Join-Path $env:ProgramFiles "nodejs/npm.cmd"))) {
+    $env:Path = (Join-Path $env:ProgramFiles "nodejs") + ";$env:Path"
+}
+# Windows has npm.cmd; Linux shells such as AWS CloudShell have plain npm
+$npm = if (Get-Command npm.cmd -ErrorAction SilentlyContinue) { "npm.cmd" } else { "npm" }
 
 Write-Host "=== 1. Checking AWS Account & Default Network ===" -ForegroundColor Cyan
 $accountId = Invoke-Aws @("sts", "get-caller-identity", "--query", "Account", "--output", "text")
@@ -50,7 +75,6 @@ $frontendBucket = "cloud-nine-frontend-$accountId"
 $demoBucket     = "cloud-nine-demo-$accountId"
 $frontendUrl    = "http://$frontendBucket.s3-website-$Region.amazonaws.com"
 $demoUrl        = "http://$demoBucket.s3-website-$Region.amazonaws.com"
-$reportsUrl     = "https://$reportsBucket.s3.$Region.amazonaws.com"
 Write-Host "Account: $accountId | VPC: $vpcId | Role: LabRole" -ForegroundColor Green
 
 Write-Host "`n=== 2. DynamoDB Table ($tableName) ===" -ForegroundColor Cyan
@@ -62,11 +86,19 @@ if ($existingTable -ne $tableName) {
 Write-Host "DynamoDB ready." -ForegroundColor Green
 
 Write-Host "`n=== 3. S3 Buckets, Static Hosting, CORS & 30-Day Lifecycle ===" -ForegroundColor Cyan
+# The reports bucket stays fully private (get-job hands out presigned URLs). The two site buckets
+# must allow a public bucket policy, or S3 rejects it.
 foreach ($b in @($reportsBucket, $frontendBucket, $demoBucket)) {
     Invoke-Aws @("s3api", "create-bucket", "--bucket", $b, "--region", $Region) -AllowFail | Out-Null
-    Invoke-Aws @("s3api", "put-public-access-block", "--bucket", $b, "--public-access-block-configuration", "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true", "--region", $Region) | Out-Null
+    $blockPolicy = if ($b -eq $reportsBucket) { "true" } else { "false" }
+    Invoke-Aws @("s3api", "put-public-access-block", "--bucket", $b, "--public-access-block-configuration", "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=$blockPolicy,RestrictPublicBuckets=$blockPolicy", "--region", $Region) | Out-Null
     Start-Sleep -Seconds 2
-    $polPath = "$tmp\policy-$b.json"
+    if ($b -eq $reportsBucket) {
+        # an earlier version of this script made the reports bucket public
+        Invoke-Aws @("s3api", "delete-bucket-policy", "--bucket", $b, "--region", $Region) | Out-Null
+        continue
+    }
+    $polPath = "$tmp/policy-$b.json"
     Write-JsonFile $polPath @{
         Version   = "2012-10-17"
         Statement = @(@{
@@ -77,14 +109,14 @@ foreach ($b in @($reportsBucket, $frontendBucket, $demoBucket)) {
             Resource  = "arn:aws:s3:::$b/*"
         })
     }
-    if ($b -ne $reportsBucket) { Invoke-Aws @("s3api", "put-bucket-policy", "--bucket", $b, "--policy", "file://$polPath", "--region", $Region) | Out-Null }
+    Invoke-Aws @("s3api", "put-bucket-policy", "--bucket", $b, "--policy", "file://$polPath", "--region", $Region) | Out-Null
 }
 
 foreach ($siteBucket in @($frontendBucket, $demoBucket)) {
     Invoke-Aws @("s3", "website", "s3://$siteBucket/", "--index-document", "index.html", "--error-document", "index.html", "--region", $Region) | Out-Null
 }
 
-$corsPath = "$tmp\reports-cors.json"
+$corsPath = "$tmp/reports-cors.json"
 Write-JsonFile $corsPath @{
     CORSRules = @(@{
         AllowedHeaders = @("*")
@@ -96,7 +128,7 @@ Write-JsonFile $corsPath @{
 }
 Invoke-Aws @("s3api", "put-bucket-cors", "--bucket", $reportsBucket, "--cors-configuration", "file://$corsPath", "--region", $Region) | Out-Null
 
-$lcPath = "$tmp\reports-lifecycle.json"
+$lcPath = "$tmp/reports-lifecycle.json"
 Write-JsonFile $lcPath @{
     Rules = @(@{
         ID         = "ExpireAuditArtifacts30Days"
@@ -139,10 +171,11 @@ Write-Host "`n=== 6. ECR Repository & Worker Docker Image ===" -ForegroundColor 
 $repoUri = "$accountId.dkr.ecr.$Region.amazonaws.com/cloud-nine-worker"
 Invoke-Aws @("ecr", "create-repository", "--repository-name", "cloud-nine-worker", "--region", $Region) -AllowFail | Out-Null
 if (-not $SkipDocker) {
+    Write-Host "Building the worker image (about 3.8 GB on disk) and pushing it to ECR. This takes several minutes."
     $ecrPass = Invoke-Aws @("ecr", "get-login-password", "--region", $Region)
     $ecrPass | docker login --username AWS --password-stdin "$accountId.dkr.ecr.$Region.amazonaws.com"
     if ($LASTEXITCODE -ne 0) { throw "Docker login failed." }
-    Push-Location "$root\worker"
+    Push-Location "$root/worker"
     try {
         docker build -t cloud-nine-worker:latest .
         if ($LASTEXITCODE -ne 0) { throw "Docker build failed." }
@@ -158,7 +191,30 @@ Invoke-Aws @("logs", "create-log-group", "--log-group-name", "/ecs/cloud-nine-wo
 Invoke-Aws @("logs", "put-retention-policy", "--log-group-name", "/ecs/cloud-nine-worker-task", "--retention-in-days", "14", "--region", $Region) -AllowFail | Out-Null
 Invoke-Aws @("ecs", "create-cluster", "--cluster-name", "cloud-nine-cluster", "--region", $Region) -AllowFail | Out-Null
 
-$tdPath = "$tmp\ecs-taskdef.json"
+$tdPath = "$tmp/ecs-taskdef.json"
+$container = @{
+    name             = "cloud-nine-worker"
+    image            = "${repoUri}:latest"
+    essential        = $true
+    environment      = @(
+        @{ name = "S3_BUCKET"; value = $reportsBucket },
+        @{ name = "JOBS_TABLE"; value = $tableName },
+        @{ name = "LLM_PROVIDER"; value = $LlmProvider },
+        @{ name = "GEMINI_MODEL"; value = $GeminiModel }
+    )
+    logConfiguration = @{
+        logDriver = "awslogs"
+        options   = @{
+            "awslogs-group"         = "/ecs/cloud-nine-worker-task"
+            "awslogs-region"        = $Region
+            "awslogs-stream-prefix" = "ecs"
+        }
+    }
+}
+if ($LlmProvider -eq "gemini") {
+    Invoke-Aws @("ssm", "put-parameter", "--name", "/cloud-nine/gemini-api-key", "--value", $GeminiApiKey, "--type", "SecureString", "--overwrite", "--region", $Region) | Out-Null
+    $container.secrets = @(@{ name = "GEMINI_API_KEY"; valueFrom = "arn:aws:ssm:${Region}:${accountId}:parameter/cloud-nine/gemini-api-key" })
+}
 Write-JsonFile $tdPath @{
     family                  = "cloud-nine-worker-task"
     networkMode             = "awsvpc"
@@ -167,43 +223,26 @@ Write-JsonFile $tdPath @{
     memory                  = "4096"
     executionRoleArn        = $roleArn
     taskRoleArn             = $roleArn
-    containerDefinitions    = @(@{
-        name             = "cloud-nine-worker"
-        image            = "${repoUri}:latest"
-        essential        = $true
-        environment      = @(
-            @{ name = "S3_BUCKET"; value = $reportsBucket },
-            @{ name = "JOBS_TABLE"; value = $tableName },
-            @{ name = "LLM_PROVIDER"; value = "gemini" },
-            @{ name = "GEMINI_MODEL"; value = $GeminiModel },
-            Invoke-Aws @("ssm", "put-parameter", "--name", "/cloud-nine/gemini-api-key", "--value", $GeminiApiKey, "--type", "SecureString", "--overwrite", "--region", $Region) | Out-Null
-        )
-        secrets = @(@{ name = "GEMINI_API_KEY"; valueFrom = "arn:aws:ssm:$Region:$accountId:parameter/cloud-nine/gemini-api-key" })
-        logConfiguration = @{
-            logDriver = "awslogs"
-            options   = @{
-                "awslogs-group"         = "/ecs/cloud-nine-worker-task"
-                "awslogs-region"        = $Region
-                "awslogs-stream-prefix" = "ecs"
-            }
-        }
-    })
+    containerDefinitions    = @($container)
 }
 Invoke-Aws @("ecs", "register-task-definition", "--cli-input-json", "file://$tdPath", "--region", $Region) | Out-Null
 Write-Host "ECS cluster & task definition registered." -ForegroundColor Green
 
 Write-Host "`n=== 8. Deploying Lambda Functions ===" -ForegroundColor Cyan
 function Deploy-Lambda($fnName, $envMap) {
-    $srcDir  = "$root\aws-export\lambdas\$fnName"
-    $zipPath = "$tmp\$fnName.zip"
+    Write-Host "Deploying $fnName"
+    $srcDir  = "$root/aws-export/lambdas/$fnName"
+    $zipPath = "$tmp/$fnName.zip"
     Remove-Item $zipPath -ErrorAction SilentlyContinue
-    Compress-Archive -Path "$srcDir\*" -DestinationPath $zipPath -Force
+    Compress-Archive -Path "$srcDir/*" -DestinationPath $zipPath -Force
 
-    $envPath = "$tmp\env-$fnName.json"
+    $envPath = "$tmp/env-$fnName.json"
     Write-JsonFile $envPath @{ Variables = $envMap }
 
     $exists = Invoke-Aws @("lambda", "get-function", "--function-name", $fnName, "--region", $Region, "--query", "Configuration.FunctionName", "--output", "text") -AllowFail
     if ($exists -eq $fnName) {
+        # a run that was cut off can leave an update still in progress
+        Invoke-Aws @("lambda", "wait", "function-updated", "--function-name", $fnName, "--region", $Region) | Out-Null
         Invoke-Aws @("lambda", "update-function-code", "--function-name", $fnName, "--zip-file", "fileb://$zipPath", "--region", $Region) | Out-Null
         Invoke-Aws @("lambda", "wait", "function-updated", "--function-name", $fnName, "--region", $Region) | Out-Null
         Invoke-Aws @("lambda", "update-function-configuration", "--function-name", $fnName, "--environment", "file://$envPath", "--timeout", "30", "--memory-size", "256", "--region", $Region) | Out-Null
@@ -220,7 +259,7 @@ $getArn      = Deploy-Lambda "cloud-nine-get-job"      @{ TABLE_NAME = $tableNam
 $deleteArn   = Deploy-Lambda "cloud-nine-delete-job"   @{ TABLE_NAME = $tableName; REPORTS_BUCKET = $reportsBucket }
 
 Write-Host "`n=== 9. Step Functions Orchestrator ===" -ForegroundColor Cyan
-$sfnDefPath = "$tmp\sfn-def.json"
+$sfnDefPath = "$tmp/sfn-def.json"
 Write-JsonFile $sfnDefPath @{
     Comment       = "Cloud Nine Customers - Parallel Persona UX Testing Orchestrator"
     QueryLanguage = "JSONPath"
@@ -228,14 +267,14 @@ Write-JsonFile $sfnDefPath @{
     States        = @{
         RunPersonasInParallel = @{
             Type           = "Map"
-            ItemsPath      = "$.personas"
+            ItemsPath      = '$.personas'
             MaxConcurrency = 3
             ItemSelector   = @{
-                "jobId.$"     = "$.jobId"
-                "url.$"       = "$.url"
-                "goal.$"      = "$.goal"
-                "viewport.$"  = "$.viewport"
-                "personaId.$" = "$$.Map.Item.Value"
+                "jobId.$"     = '$.jobId'
+                "url.$"       = '$.url'
+                "goal.$"      = '$.goal'
+                "viewport.$"  = '$.viewport'
+                "personaId.$" = '$$.Map.Item.Value'
             }
             ItemProcessor  = @{
                 ProcessorConfig = @{ Mode = "INLINE" }
@@ -260,28 +299,28 @@ Write-JsonFile $sfnDefPath @{
                                 ContainerOverrides = @(@{
                                     Name        = "cloud-nine-worker"
                                     Environment = @(
-                                        @{ Name = "JOB_ID"; "Value.$" = "$.jobId" },
-                                        @{ Name = "PERSONA"; "Value.$" = "$.personaId" },
-                                        @{ Name = "URL"; "Value.$" = "$.url" },
-                                        @{ Name = "GOAL"; "Value.$" = "$.goal" },
-                                        @{ Name = "VIEWPORT"; "Value.$" = "$.viewport" }
+                                        @{ Name = "JOB_ID"; "Value.$" = '$.jobId' },
+                                        @{ Name = "PERSONA"; "Value.$" = '$.personaId' },
+                                        @{ Name = "URL"; "Value.$" = '$.url' },
+                                        @{ Name = "GOAL"; "Value.$" = '$.goal' },
+                                        @{ Name = "VIEWPORT"; "Value.$" = '$.viewport' }
                                     )
                                 })
                             }
                         }
-                        Catch      = @(@{ ErrorEquals = @("States.ALL"); ResultPath = "$.error"; Next = "PersonaWorkerFailed" })
+                        Catch      = @(@{ ErrorEquals = @("States.ALL"); ResultPath = '$.error'; Next = "PersonaWorkerFailed" })
                         End        = $true
                     }
                     PersonaWorkerFailed = @{ Type = "Pass"; End = $true }
                 }
             }
-            ResultPath     = "$.mapResults"
+            ResultPath     = '$.mapResults'
             Next           = "FinalizeJob"
         }
         FinalizeJob = @{
             Type       = "Task"
             Resource   = "arn:aws:states:::lambda:invoke"
-            Parameters = @{ FunctionName = $finalizeArn; Payload = @{ "jobId.$" = "$.jobId" } }
+            Parameters = @{ FunctionName = $finalizeArn; Payload = @{ "jobId.$" = '$.jobId' } }
             Next       = "NotifyCompletion"
         }
         NotifyCompletion = @{
@@ -289,11 +328,11 @@ Write-JsonFile $sfnDefPath @{
             Resource   = "arn:aws:states:::sns:publish"
             Parameters = @{
                 TopicArn    = $topicArn
-                "Subject.$" = "$.Payload.notificationSubject"
-                "Message.$" = "$.Payload.notificationMessage"
+                "Subject.$" = '$.Payload.notificationSubject'
+                "Message.$" = '$.Payload.notificationMessage'
             }
-            ResultPath = "$.snsResult"
-            Catch      = @(@{ ErrorEquals = @("States.ALL"); ResultPath = "$.notifyError"; Next = "NotificationSkipped" })
+            ResultPath = '$.snsResult'
+            Catch      = @(@{ ErrorEquals = @("States.ALL"); ResultPath = '$.notifyError'; Next = "NotificationSkipped" })
             End        = $true
         }
         NotificationSkipped = @{ Type = "Pass"; End = $true }
@@ -311,7 +350,7 @@ Write-Host "Step Functions & all 5 Lambdas ready." -ForegroundColor Green
 
 Write-Host "`n=== 10. HTTP API Gateway + Cognito JWT Authorizer ===" -ForegroundColor Cyan
 $apiId = Invoke-Aws @("apigatewayv2", "get-apis", "--region", $Region, "--query", "Items[?Name=='cloud-nine-api'].ApiId | [0]", "--output", "text")
-$corsApiPath = "$tmp\api-cors.json"
+$corsApiPath = "$tmp/api-cors.json"
 Write-JsonFile $corsApiPath @{
     AllowOrigins = @("*")
     AllowMethods = @("GET", "POST", "DELETE", "OPTIONS")
@@ -322,7 +361,7 @@ if (-not $apiId -or $apiId -eq "None") {
 }
 $apiEndpoint = Invoke-Aws @("apigatewayv2", "get-api", "--api-id", $apiId, "--region", $Region, "--query", "ApiEndpoint", "--output", "text")
 
-$jwtPath = "$tmp\jwt-config.json"
+$jwtPath = "$tmp/jwt-config.json"
 Write-JsonFile $jwtPath @{
     Audience = @($clientId)
     Issuer   = "https://cognito-idp.$Region.amazonaws.com/$poolId"
@@ -351,10 +390,12 @@ Invoke-Aws @("cloudwatch", "put-metric-alarm", "--alarm-name", "CloudNine-Orches
 Invoke-Aws @("cloudwatch", "put-metric-alarm", "--alarm-name", "CloudNine-API-5xx", "--namespace", "AWS/ApiGateway", "--metric-name", "5xx", "--dimensions", "Name=ApiId,Value=$apiId", "--statistic", "Sum", "--period", "300", "--evaluation-periods", "1", "--threshold", "1", "--comparison-operator", "GreaterThanOrEqualToThreshold", "--alarm-actions", $topicArn, "--region", $Region) | Out-Null
 
 Write-Host "`n=== 12. Building & Deploying Demo Site and Frontend ===" -ForegroundColor Cyan
-Push-Location "$root\demo-site"
+Push-Location "$root/demo-site"
 try {
-    npm.cmd install
-    npm.cmd run build
+    & $npm install
+    Assert-LastExit "npm install"
+    & $npm run build
+    Assert-LastExit "npm run build"
     Invoke-Aws @("s3", "sync", "dist", "s3://$demoBucket", "--delete", "--region", $Region) | Out-Null
 } finally { Pop-Location }
 
@@ -363,15 +404,16 @@ VITE_API_URL=$apiEndpoint
 VITE_AWS_REGION=$Region
 VITE_USER_POOL_ID=$poolId
 VITE_USER_POOL_CLIENT_ID=$clientId
-VITE_REPORTS_BASE_URL=$reportsUrl
 VITE_DEMO_URL=$demoUrl
 "@
-[System.IO.File]::WriteAllText("$root\frontend\.env", $envContent, $utf8NoBom)
+[System.IO.File]::WriteAllText("$root/frontend/.env", $envContent, $utf8NoBom)
 
-Push-Location "$root\frontend"
+Push-Location "$root/frontend"
 try {
-    npm.cmd install
-    npm.cmd run build
+    & $npm install
+    Assert-LastExit "npm install"
+    & $npm run build
+    Assert-LastExit "npm run build"
     Invoke-Aws @("s3", "sync", "dist", "s3://$frontendBucket", "--delete", "--region", $Region) | Out-Null
 } finally { Pop-Location }
 
@@ -382,5 +424,6 @@ Write-Host "Frontend URL : $frontendUrl"
 Write-Host "Demo Shop URL: $demoUrl"
 Write-Host "API Endpoint : $apiEndpoint"
 Write-Host "Cognito Pool : $poolId"
+if ($LlmProvider -eq "mock") { Write-Host "LLM provider : mock (the findings in reports are simulated)" }
 Write-Host "Admin Login  : $AdminEmail (password provided via parameter)"
 Write-Host "User Login   : $UserEmail (password provided via parameter)"

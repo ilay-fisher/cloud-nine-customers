@@ -43,7 +43,7 @@ def test_install_commands_match_the_scripts():
                              ("verify-job.ps1", {"JobId"})):
         params, mandatory = script_params(script)
         assert mandatory == expected
-        commands = re.findall(rf"^ *\.\\{re.escape(script)} (.*)$", text, re.M)
+        commands = re.findall(rf"^ *\.[\\/]{re.escape(script)} (.*)$", text, re.M)
         assert commands, f"no run command for {script}"
         for command in commands:
             used = set(re.findall(r"(?<!\S)-(\w+)", command))
