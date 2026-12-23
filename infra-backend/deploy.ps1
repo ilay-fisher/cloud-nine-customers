@@ -40,15 +40,18 @@ function Write-JsonFile($path, $obj) {
     [System.IO.File]::WriteAllText($path, $json, $utf8NoBom)
 }
 
-# Returns the CLI's stdout only; "" when an -AllowFail call fails. Secrets are masked in the error.
-function Invoke-Aws($argsList, [switch]$AllowFail) {
+# Returns the CLI's stdout only; "" when an -AllowFail call fails, or when the CLI's own output matches
+# -IgnoreError (for "already exists" on a rerun). Secrets are masked in the error.
+function Invoke-Aws($argsList, [switch]$AllowFail, [string]$IgnoreError = "") {
     # For this call only: under "Stop", Windows PowerShell 5.1 turns redirected native stderr
     # into a terminating error, which would abort even -AllowFail calls.
     $ErrorActionPreference = "Continue"
     $out = @(& aws @argsList 2>&1)
     if ($LASTEXITCODE -ne 0) {
         if ($AllowFail) { return "" }
-        $message = "AWS CLI failed: aws $($argsList -join ' ')`n" + (($out | ForEach-Object { "$_" }) -join "`n")
+        $cliOutput = ($out | ForEach-Object { "$_" }) -join "`n"
+        if ($IgnoreError -and $cliOutput -match $IgnoreError) { return "" }
+        $message = "AWS CLI failed: aws $($argsList -join ' ')`n$cliOutput"
         for ($i = 0; $i -lt $argsList.Count - 1; $i++) {
             if ($argsList[$i] -in "--value", "--password") {
                 $message = $message.Replace([string]$argsList[$i + 1], "***")
@@ -64,11 +67,43 @@ function Assert-LastExit($step) {
     if ($LASTEXITCODE -ne 0) { throw "$step failed." }
 }
 
+# Runs docker and throws $failure on a non-zero exit. docker writes progress and errors to stderr, which
+# stays on the console ("Continue" for the same Windows PowerShell 5.1 reason as in Invoke-Aws).
+function Invoke-Docker($argsList, $failure) {
+    $ErrorActionPreference = "Continue"
+    & docker @argsList
+    if ($LASTEXITCODE -ne 0) { throw $failure }
+}
+
+# Free space in GB on the disk holding $path, or $null when it cannot be told: on Windows and macOS
+# Docker's data is inside a VM, so the path is not on this machine.
+function Get-FreeGB($path) {
+    if ([System.IO.Path]::DirectorySeparatorChar -ne '/' -or -not $path) { return $null }
+    if (-not (Test-Path $path -ErrorAction SilentlyContinue)) { return $null }
+    $fields = -split [string](& df -Pk $path | Select-Object -Last 1)
+    if ($LASTEXITCODE -ne 0 -or $fields.Count -lt 4 -or $fields[3] -notmatch '^\d+$') { return $null }
+    return [math]::Round([double]$fields[3] / 1MB, 1)   # 1MB kilobytes are one GB
+}
+
 if ($env:ProgramFiles -and -not (Get-Command npm.cmd -ErrorAction SilentlyContinue) -and (Test-Path (Join-Path $env:ProgramFiles "nodejs/npm.cmd"))) {
     $env:Path = (Join-Path $env:ProgramFiles "nodejs") + ";$env:Path"
 }
 # Windows has npm.cmd; Linux shells such as AWS CloudShell have plain npm
 $npm = if (Get-Command npm.cmd -ErrorAction SilentlyContinue) { "npm.cmd" } else { "npm" }
+
+# Checked before anything is created in AWS. One build needed about 3.5 GB in a measured run.
+$dockerRoot = ""
+if (-not $SkipDocker) {
+    if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
+        throw "Docker is not installed. Install it, or use -SkipDocker if the worker image is already in ECR."
+    }
+    $dockerRoot = Invoke-Docker @("info", "--format", "{{.DockerRootDir}}") "Docker is not running. Start it and run the script again."
+    Invoke-Docker @("buildx", "version") "docker buildx is required to build the worker image and was not found. Docker Desktop and AWS CloudShell include it; on Linux install the docker-buildx-plugin package (docker-buildx on some distributions)." | Out-Null
+    $freeGB = Get-FreeGB $dockerRoot
+    if ($null -ne $freeGB -and $freeGB -lt 4) {
+        throw "Only $($freeGB.ToString('0.0', [cultureinfo]::InvariantCulture)) GB free on the disk with Docker's data ($dockerRoot). Building the worker image needs about 3.5 GB, so this script asks for 4 GB. 'docker system df' shows what Docker keeps there; remove what you do not need (the script never deletes it) and run again, or use -SkipDocker if the image is already in ECR."
+    }
+}
 
 Write-Host "=== 1. Checking AWS Account & Default Network ===" -ForegroundColor Cyan
 $accountId = Invoke-Aws @("sts", "get-caller-identity", "--query", "Account", "--output", "text")
@@ -179,25 +214,36 @@ Write-Host "`n=== 6. ECR Repository & Worker Docker Image ===" -ForegroundColor 
 $repoUri = "$accountId.dkr.ecr.$Region.amazonaws.com/cloud-nine-worker"
 Invoke-Aws @("ecr", "create-repository", "--repository-name", "cloud-nine-worker", "--region", $Region) -AllowFail | Out-Null
 if (-not $SkipDocker) {
-    Write-Host "Building the worker image (about 3.8 GB on disk) and pushing it to ECR. This takes several minutes."
+    Write-Host "Building the worker image and pushing it to ECR. This takes a few minutes."
     $ecrPass = Invoke-Aws @("ecr", "get-login-password", "--region", $Region)
     $ecrPass | docker login --username AWS --password-stdin "$accountId.dkr.ecr.$Region.amazonaws.com"
     if ($LASTEXITCODE -ne 0) { throw "Docker login failed." }
+    # A docker-container builder pushes without unpacking the Playwright base image into Docker's own
+    # storage (see worker/Dockerfile). It is this run's own, and is removed with its cache below.
+    $builder = "cloud-nine-builder-" + [guid]::NewGuid().ToString("N").Substring(0, 12)
+    $buildFailed = "Docker build or push failed; docker's own error is above. 'no space left on device' or 'ResourceExhausted' means the disk is full: check 'docker system df' and 'docker buildx ls' (an interrupted run can leave a cloud-nine-builder-* behind; remove it with 'docker buildx rm <name>')."
+    $freeGB = Get-FreeGB $dockerRoot
+    if ($null -ne $freeGB) { $buildFailed += " Free before the build: $($freeGB.ToString('0.0', [cultureinfo]::InvariantCulture)) GB." }
+    Invoke-Docker @("buildx", "create", "--name", $builder, "--driver", "docker-container") "Could not create the buildx builder." | Out-Null
     Push-Location "$root/worker"
     try {
-        docker build -t cloud-nine-worker:latest .
-        if ($LASTEXITCODE -ne 0) { throw "Docker build failed." }
-        docker tag cloud-nine-worker:latest "${repoUri}:latest"
-        docker push "${repoUri}:latest"
-        if ($LASTEXITCODE -ne 0) { throw "Docker push failed." }
-    } finally { Pop-Location }
+        # linux/amd64 because the Fargate task is x86_64, also when this machine is arm64
+        Invoke-Docker @("buildx", "build", "--builder", $builder, "--platform", "linux/amd64", "--provenance=false", "--tag", "${repoUri}:latest", "--push", ".") $buildFailed
+    } finally {
+        Pop-Location
+        try {
+            Invoke-Docker @("buildx", "rm", $builder) "exit code not zero" | Out-Null
+        } catch {
+            Write-Warning "Could not remove the buildx builder. Remove it with: docker buildx rm $builder"
+        }
+    }
     Write-Host "Worker image pushed to ${repoUri}:latest" -ForegroundColor Green
 }
 
 Write-Host "`n=== 7. ECS Fargate Cluster & Task Definition ===" -ForegroundColor Cyan
 Invoke-Aws @("logs", "create-log-group", "--log-group-name", "/ecs/cloud-nine-worker-task", "--region", $Region) -AllowFail | Out-Null
 Invoke-Aws @("logs", "put-retention-policy", "--log-group-name", "/ecs/cloud-nine-worker-task", "--retention-in-days", "14", "--region", $Region) -AllowFail | Out-Null
-Invoke-Aws @("ecs", "create-cluster", "--cluster-name", "cloud-nine-cluster", "--region", $Region) -AllowFail | Out-Null
+Invoke-Aws @("ecs", "create-cluster", "--cluster-name", "cloud-nine-cluster", "--region", $Region) -IgnoreError "already exists" | Out-Null
 
 $tdPath = "$tmp/ecs-taskdef.json"
 $container = @{
@@ -385,12 +431,16 @@ $routes = @(
     @{ Key = "GET /jobs/{jobId}";   FnName = "cloud-nine-get-job";    FnArn = $getArn },
     @{ Key = "DELETE /jobs/{jobId}"; FnName = "cloud-nine-delete-job"; FnArn = $deleteArn }
 )
+# A route that is already there keeps its integration; creating one on every run left unused copies.
+$haveRoutes = @((Invoke-Aws @("apigatewayv2", "get-routes", "--api-id", $apiId, "--region", $Region, "--output", "json") | ConvertFrom-Json).Items | ForEach-Object { $_.RouteKey })
 foreach ($r in $routes) {
-    $intId = Invoke-Aws @("apigatewayv2", "create-integration", "--api-id", $apiId, "--integration-type", "AWS_PROXY", "--integration-uri", $r.FnArn, "--payload-format-version", "2.0", "--region", $Region, "--query", "IntegrationId", "--output", "text")
-    Invoke-Aws @("apigatewayv2", "create-route", "--api-id", $apiId, "--route-key", $r.Key, "--authorization-type", "JWT", "--authorizer-id", $authId, "--target", "integrations/$intId", "--region", $Region) -AllowFail | Out-Null
-    Invoke-Aws @("lambda", "add-permission", "--function-name", $r.FnName, "--statement-id", "apigw-$apiId", "--action", "lambda:InvokeFunction", "--principal", "apigateway.amazonaws.com", "--source-arn", "arn:aws:execute-api:${Region}:${accountId}:${apiId}/*/*", "--region", $Region) -AllowFail | Out-Null
+    if ($haveRoutes -cnotcontains $r.Key) {
+        $intId = Invoke-Aws @("apigatewayv2", "create-integration", "--api-id", $apiId, "--integration-type", "AWS_PROXY", "--integration-uri", $r.FnArn, "--payload-format-version", "2.0", "--region", $Region, "--query", "IntegrationId", "--output", "text")
+        Invoke-Aws @("apigatewayv2", "create-route", "--api-id", $apiId, "--route-key", $r.Key, "--authorization-type", "JWT", "--authorizer-id", $authId, "--target", "integrations/$intId", "--region", $Region) -IgnoreError "already exists" | Out-Null
+    }
+    Invoke-Aws @("lambda", "add-permission", "--function-name", $r.FnName, "--statement-id", "apigw-$apiId", "--action", "lambda:InvokeFunction", "--principal", "apigateway.amazonaws.com", "--source-arn", "arn:aws:execute-api:${Region}:${accountId}:${apiId}/*/*", "--region", $Region) -IgnoreError "already exists" | Out-Null
 }
-Invoke-Aws @("apigatewayv2", "create-stage", "--api-id", $apiId, "--stage-name", '$default', "--auto-deploy", "--region", $Region) -AllowFail | Out-Null
+Invoke-Aws @("apigatewayv2", "create-stage", "--api-id", $apiId, "--stage-name", '$default', "--auto-deploy", "--region", $Region) -IgnoreError "already exists" | Out-Null
 Write-Host "API Gateway ready: $apiEndpoint" -ForegroundColor Green
 
 Write-Host "`n=== 11. CloudWatch Alarms (Observability) ===" -ForegroundColor Cyan
