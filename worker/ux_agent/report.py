@@ -2,6 +2,21 @@
 from __future__ import annotations
 
 SEVERITY_PENALTY = {"HIGH": 15, "MEDIUM": 7, "LOW": 2}
+ACTIONS = ("click", "type", "select", "scroll", "back", "done", "give_up")
+ELEMENT_ACTIONS = ("click", "type", "select")            # these need an elementId
+VALUE_ACTIONS = ("type", "select", "scroll")                # only these carry a value
+NO_ELEMENT_ACTIONS = ("scroll", "back", "done", "give_up")  # elementId is null for these
+
+
+def failure_summary(language: str) -> str:
+    """Report text for a run that could not complete. Details stay in the logs and debug.json."""
+    return ("הבדיקה לא הושלמה בגלל תקלה טכנית." if language == "he"
+            else "The test could not be completed because of a technical error.")
+
+
+def no_summary(language: str) -> str:
+    """Report text when the run worked but the summary call failed or was skipped."""
+    return "לא נוצר סיכום לריצה הזו." if language == "he" else "No summary was generated for this run."
 
 
 def formula_score(steps: list[dict], goal_achieved: bool) -> int:
@@ -65,7 +80,37 @@ def validate_report(r: dict) -> list[str]:
             errs.append(f"step {i}: bad frictionSeverity")
         if not isinstance(s.get("action"), dict) or "type" not in s["action"] or "elementId" not in s["action"]:
             errs.append(f"step {i}: action needs type and elementId")
+        else:
+            a = s["action"]
+            if a["type"] not in ACTIONS:
+                errs.append(f"step {i}: unknown action type")
+            if "value" in a and a["type"] not in VALUE_ACTIONS:
+                errs.append(f"step {i}: value not allowed for {a['type']}")
+            if a["elementId"] is not None and a["type"] in NO_ELEMENT_ACTIONS:
+                errs.append(f"step {i}: elementId must be null for {a['type']}")
+            if a["elementId"] is None and a["type"] in ELEMENT_ACTIONS:
+                errs.append(f"step {i}: {a['type']} needs an elementId")
+            if a["type"] == "scroll" and a.get("value", "down") not in ("up", "down"):
+                errs.append(f"step {i}: scroll value must be up or down")
         for k in ("thought", "issueDescription", "recommendation"):
             if not isinstance(s.get(k), str):
                 errs.append(f"step {i}: {k} not a string")
     return errs
+
+
+def merge_critiques(steps: list[dict], critiques: list[dict]) -> None:
+    """Apply the summary model's corrections to contract steps, in place. Unknown steps / bad values are ignored."""
+    by_n = {s["stepNumber"]: s for s in steps}
+    for c in critiques if isinstance(critiques, list) else []:
+        if not isinstance(c, dict):
+            continue
+        n, severity = c.get("stepNumber"), c.get("frictionSeverity")
+        if not (isinstance(n, int) and isinstance(severity, str)):  # model output: may be any JSON
+            continue
+        s, severity = by_n.get(n), severity.strip().upper()
+        if not s or severity not in SEVERITY_PENALTY:
+            continue
+        s["frictionSeverity"] = severity
+        for k in ("issueDescription", "recommendation"):
+            if isinstance(c.get(k), str) and c[k].strip():
+                s[k] = c[k]

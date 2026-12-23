@@ -25,6 +25,10 @@
 - [ ] Fargate task definition uses **LabRole** as task role + execution role; 1 vCPU / 2-3 GB memory (Chromium)
 - [ ] Replace the dummy container in Step Functions; run one job with 3 personas
 
+## Token saving (done early, 13 Dec)
+- [x] JPEG 768px, compact element list + UX hints, trimmed history, text-only mode, two model tiers, usage log
+- [ ] With a key: compare tokens/cost of hybrid vs text on the demo site, pick defaults
+
 ## Week 4: tuning + edge cases (milestone: 3 personas in parallel, stable)
 - [ ] Prompt tuning per persona (compare reports; personas should disagree in believable ways)
 - [ ] Edge cases: cookie banners/modals, pages with 0 clickables, very long pages, site down, Gemini 429 rate limits
