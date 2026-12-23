@@ -1,5 +1,6 @@
 """deploy.ps1 against fake aws/docker/npm: parsing, a clean install, a rerun, and Invoke-Aws."""
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -166,6 +167,33 @@ def test_gemini_without_key_stops_before_any_aws_call(sandbox):
     assert result.returncode != 0
     assert "GeminiApiKey is required" in result.stdout + result.stderr
     assert sandbox.calls() == []
+
+
+def private_temp_dir(sandbox):
+    """The one directory a run used: inside the temp folder, owner-only off Windows."""
+    ((directory, mode),) = sandbox.temp_dirs().items()
+    assert Path(directory).parent.samefile(sandbox.tmp)
+    if os.name != "nt":
+        assert mode == 0o700, oct(mode)
+    return directory
+
+
+def test_each_run_uses_its_own_private_temp_dir_and_removes_it(sandbox):
+    used = []
+    for _ in range(2):
+        result = sandbox.script("deploy.ps1", *ARGS)
+        assert result.returncode == 0, result.stdout + result.stderr
+        used.append(private_temp_dir(sandbox))
+        assert sandbox.leftovers() == []
+        (sandbox.state / "calls.jsonl").unlink()
+    assert used[0] != used[1]
+
+
+def test_temp_dir_is_removed_when_the_deploy_fails(sandbox):
+    result = sandbox.script("deploy.ps1", *ARGS, scenario={"fail": {"apigatewayv2 create-api": "Denied"}})
+    assert result.returncode != 0
+    private_temp_dir(sandbox)
+    assert sandbox.leftovers() == []
 
 
 def invoke_aws(sandbox, body, scenario):

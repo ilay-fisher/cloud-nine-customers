@@ -7,6 +7,7 @@ bucket policy is rejected while the bucket's public access block has BlockPublic
 """
 import json
 import os
+import stat
 import sys
 import zipfile
 from pathlib import Path
@@ -148,6 +149,9 @@ def main():
     record = {"tool": tool, "args": args, "cwd": os.getcwd(), "files": file_args(args) if tool == "aws" else {}}
     zips = {a: zipfile.ZipFile(a[len("fileb://"):]).namelist() for a in args if a.startswith("fileb://")}
     record["zips"] = zips
+    # where those files lived and who could reach that directory, noted while it still exists
+    parents = {Path(a.split("://", 1)[1]).parent for a in args if a.startswith(("file://", "fileb://"))}
+    record["dirs"] = {str(p): stat.S_IMODE(p.stat().st_mode) for p in parents}
     with (STATE / "calls.jsonl").open("a", encoding="utf-8") as log:
         log.write(json.dumps(record) + "\n")
 

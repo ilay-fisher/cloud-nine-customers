@@ -64,6 +64,13 @@ class Sandbox:
         records = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
         return [r for r in records if r["tool"] == tool]
 
+    def temp_dirs(self):
+        """{directory: mode} of every file the fake aws was handed."""
+        return {d: mode for call in self.calls() for d, mode in call["dirs"].items()}
+
+    def leftovers(self):
+        return sorted(p.name for p in self.tmp.glob("cloud-nine*"))
+
     def world(self):
         return json.loads((self.state / "world.json").read_text())
 

@@ -1,6 +1,7 @@
 """verify-job.ps1 against the fake aws: what passes, what fails, and that it only reads."""
 import copy
 import json
+import os
 
 import pytest
 
@@ -45,6 +46,9 @@ def test_healthy_job_passes_and_only_reads(sandbox):
     result, failed, passed = verify(sandbox, healthy())
     assert result.returncode == 0 and not failed, result.stdout + result.stderr
     assert len(passed) >= 7
+    ((_, mode),) = sandbox.temp_dirs().items()
+    assert os.name == "nt" or mode == 0o700, oct(mode)
+    assert sandbox.leftovers() == []
     calls = sandbox.calls()
     query = next(c for c in calls if c["args"][:2] == ["dynamodb", "query"])
     values = query["args"][query["args"].index("--expression-attribute-values") + 1]
@@ -86,3 +90,4 @@ def test_each_problem_fails(sandbox, name):
     result, failed, _ = verify(sandbox, scenario)
     assert result.returncode != 0, result.stdout + result.stderr
     assert expected.lower() in "\n".join(failed).lower(), result.stdout + result.stderr
+    assert sandbox.leftovers() == []
