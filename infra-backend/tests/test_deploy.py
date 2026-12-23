@@ -300,6 +300,20 @@ def test_rerun_recreates_only_a_missing_route(sandbox):
     assert value(route, "--target") == "integrations/int5"
 
 
+@pytest.mark.parametrize("delete_fails", [False, True])
+def test_failed_route_leaves_no_orphan_integration(sandbox, delete_fails):
+    fail = {"apigatewayv2 create-route": "(AccessDeniedException) route refused"}
+    if delete_fails:
+        fail["apigatewayv2 delete-integration"] = "(TooManyRequestsException) slow down"
+    result = sandbox.script("deploy.ps1", *MOCK_ARGS, scenario={"fail": fail})
+    assert result.returncode != 0
+    assert "Deployed Successfully" not in result.stdout
+    assert "route refused" in flat(result)  # the original error, also when the cleanup fails
+    (delete,) = commands(sandbox.calls(), "apigatewayv2", "delete-integration")
+    assert value(delete, "--integration-id") == "int1" and value(delete, "--api-id") == "fakeapi"
+    assert ("integration int1" in flat(result)) == delete_fails
+
+
 TOLERANT = ["ecs create-cluster", "apigatewayv2 create-route", "lambda add-permission", "apigatewayv2 create-stage"]
 
 

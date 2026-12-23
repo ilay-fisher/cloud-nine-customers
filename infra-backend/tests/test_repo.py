@@ -107,8 +107,18 @@ def test_worker_image_dependencies_match_the_base_image():
     assert final[0] == f"FROM mcr.microsoft.com/playwright/python:v{version}-noble"
 
 
+def test_image_ci_job_runs_for_what_goes_into_the_image():
+    text = (REPO / ".github" / "workflows" / "infra-tests.yml").read_text("utf-8")
+    paths = re.findall(r"paths: \[(.*?)\]", text)
+    assert len(paths) == 2
+    for trigger in paths:
+        for path in ("worker/Dockerfile", "worker/requirements.txt", "worker/run.py", "worker/ux_agent/**",
+                     "worker/.dockerignore"):
+            assert f'"{path}"' in trigger
+
+
 def test_install_md_documents_the_image_build():
     text = install_md()
-    for needed in ("buildx", "docker buildx rm", "3.5GB", "-SkipDocker"):
+    for needed in ("buildx", "docker buildx rm", "6,881MB", "-SkipDocker"):
         assert needed in text, needed
     assert "900MB" in text  # the CloudShell home directory note stays
