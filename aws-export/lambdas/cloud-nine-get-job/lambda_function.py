@@ -42,6 +42,21 @@ def extract_auth_context(event):
     return user_id, is_admin
 
 
+def attach_presigned_urls(report_data):
+    if not isinstance(report_data, dict):
+        return report_data
+    video_key = report_data.get("videoKey")
+    if video_key:
+        report_data["videoUrl"] = s3.generate_presigned_url(
+            "get_object", Params={"Bucket": REPORTS_BUCKET, "Key": video_key}, ExpiresIn=3600
+        )
+    for step in report_data.get("steps") or []:
+        if isinstance(step, dict) and step.get("screenshotKey"):
+            step["screenshotUrl"] = s3.generate_presigned_url(
+                "get_object", Params={"Bucket": REPORTS_BUCKET, "Key": step["screenshotKey"]}, ExpiresIn=3600
+            )
+    return report_data
+
 def lambda_handler(event, context):
     method = event.get("httpMethod") or (event.get("requestContext") or {}).get("http", {}).get("method")
     if method == "OPTIONS":
@@ -80,7 +95,7 @@ def lambda_handler(event, context):
             except Exception:
                 continue
         if report_data:
-            reports.append(report_data)
+            reports.append(attach_presigned_urls(report_data))
 
     payload = {
         "jobId": job_id,

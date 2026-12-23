@@ -1,77 +1,77 @@
-# מדריך התקנה והרצה בחשבון AWS נקי — CloudNine UX
+# ×ž×“×¨×™×š ×”×ª×§× ×” ×•×”×¨×¦×” ×‘×—×©×‘×•×Ÿ AWS × ×§×™ â€” CloudNine UX
 
-המדריך הזה מסביר איך להרים את כל המערכת מאפס בחשבון AWS נקי (AWS Academy Learner Lab או חשבון רגיל עם IAM Role מתאים) בעזרת סקריפט ההתקנה האוטומטי `deploy.ps1`.
-
----
-
-## דרישות מקדימות (לפני שמריצים)
-1. **AWS CLI v2** מותקן ומוגדר עם הרשאות פעילות של החשבון הנקי.
-2. **Docker Desktop** פועל ברקע (דרוש לבנייה והעלאה של האימג' של ה-Worker ל-ECR).
-3. **Node.js 20+** ו-**npm** מותקנים במחשב (לבניית ה-Frontend ואתר הדמו).
-4. **PowerShell 5.1+** (ב-Windows).
-5. **מפתח Gemini API** תקף (מ-Google AI Studio).
-6. בחשבון AWS קיימים Default VPC עם לפחות שני Subnets ציבוריים ו-IAM Role בשם `LabRole` (בחשבון AWS רגיל שאינו Learner Lab, יש ליצור Role בשם `LabRole` או לעדכן את המשתנה `$roleArn` ב-`deploy.ps1` ל-Role עם הרשאות Lambda, ECS, DynamoDB, S3, Step Functions ו-SNS).
+×”×ž×“×¨×™×š ×”×–×” ×ž×¡×‘×™×¨ ××™×š ×œ×”×¨×™× ××ª ×›×œ ×”×ž×¢×¨×›×ª ×ž××¤×¡ ×‘×—×©×‘×•×Ÿ AWS × ×§×™ (AWS Academy Learner Lab ××• ×—×©×‘×•×Ÿ ×¨×’×™×œ ×¢× IAM Role ×ž×ª××™×) ×‘×¢×–×¨×ª ×¡×§×¨×™×¤×˜ ×”×”×ª×§× ×” ×”××•×˜×•×ž×˜×™ `deploy.ps1`.
 
 ---
 
-## מבנה תיקיות קוד המקור
-* `frontend/` — אפליקציית React + TypeScript + Tailwind CSS.
-* `demo-site/` — אתר חנות דמו (CloudShop) שמשמש כיעד לבדיקות UX.
-* `worker/` — קונטיינר Python + Playwright + Gemini API שרץ על ECS Fargate.
-* `aws-export/lambdas/` — קוד המקור של 5 פונקציות ה-Lambda (`create-job`, `list-jobs`, `get-job`, `delete-job`, `finalize-job`).
-* `aws-export/api-gateway-swagger.json` — הגדרת OpenAPI 3.0 (Swagger) של ה-API Gateway.
-* `aws-export/step-functions-definition.json` — הגדרת ה-State Machine של Step Functions.
-* `aws-export/ecs-task-definition.json` — תבנית הגדרת ה-Task ב-ECS Fargate.
-* `infra-backend/deploy.ps1` — סקריפט התקנה אוטומטי מלא.
+## ×“×¨×™×©×•×ª ×ž×§×“×™×ž×•×ª (×œ×¤× ×™ ×©×ž×¨×™×¦×™×)
+1. **AWS CLI v2** ×ž×•×ª×§×Ÿ ×•×ž×•×’×“×¨ ×¢× ×”×¨×©××•×ª ×¤×¢×™×œ×•×ª ×©×œ ×”×—×©×‘×•×Ÿ ×”× ×§×™.
+2. **Docker Desktop** ×¤×•×¢×œ ×‘×¨×§×¢ (×“×¨×•×© ×œ×‘× ×™×™×” ×•×”×¢×œ××” ×©×œ ×”××™×ž×’' ×©×œ ×”-Worker ×œ-ECR).
+3. **Node.js 20+** ×•-**npm** ×ž×•×ª×§× ×™× ×‘×ž×—×©×‘ (×œ×‘× ×™×™×ª ×”-Frontend ×•××ª×¨ ×”×“×ž×•).
+4. **PowerShell 5.1+** (×‘-Windows).
+5. **×ž×¤×ª×— Gemini API** ×ª×§×£ (×ž-Google AI Studio).
+6. ×‘×—×©×‘×•×Ÿ AWS ×§×™×™×ž×™× Default VPC ×¢× ×œ×¤×—×•×ª ×©× ×™ Subnets ×¦×™×‘×•×¨×™×™× ×•-IAM Role ×‘×©× `LabRole` (×‘×—×©×‘×•×Ÿ AWS ×¨×’×™×œ ×©××™× ×• Learner Lab, ×™×© ×œ×™×¦×•×¨ Role ×‘×©× `LabRole` ××• ×œ×¢×“×›×Ÿ ××ª ×”×ž×©×ª× ×” `$roleArn` ×‘-`deploy.ps1` ×œ-Role ×¢× ×”×¨×©××•×ª Lambda, ECS, DynamoDB, S3, Step Functions ×•-SNS).
 
 ---
 
-## שלב 1: הגדרת Credentials לחשבון הנקי
-הערה: ב-AWS Academy Learner Lab ה-Credentials הזמניים מתחלפים בכל הפעלה מחדש של המעבדה, ולכן יש לעדכן אותם לפני ההתקנה. לאחר סיום ההתקנה המערכת רצה עצמאית בענן על `LabRole` ואינה תלויה ב-Credentials המקומיים.
+## ×ž×‘× ×” ×ª×™×§×™×•×ª ×§×•×“ ×”×ž×§×•×¨
+* `frontend/` â€” ××¤×œ×™×§×¦×™×™×ª React + TypeScript + Tailwind CSS.
+* `demo-site/` â€” ××ª×¨ ×—× ×•×ª ×“×ž×• (CloudShop) ×©×ž×©×ž×© ×›×™×¢×“ ×œ×‘×“×™×§×•×ª UX.
+* `worker/` â€” ×§×•× ×˜×™×™× ×¨ Python + Playwright + Gemini API ×©×¨×¥ ×¢×œ ECS Fargate.
+* `aws-export/lambdas/` â€” ×§×•×“ ×”×ž×§×•×¨ ×©×œ 5 ×¤×•× ×§×¦×™×•×ª ×”-Lambda (`create-job`, `list-jobs`, `get-job`, `delete-job`, `finalize-job`).
+* `aws-export/api-gateway-swagger.json` â€” ×”×’×“×¨×ª OpenAPI 3.0 (Swagger) ×©×œ ×”-API Gateway.
+* `aws-export/step-functions-definition.json` â€” ×”×’×“×¨×ª ×”-State Machine ×©×œ Step Functions.
+* `aws-export/ecs-task-definition.json` â€” ×ª×‘× ×™×ª ×”×’×“×¨×ª ×”-Task ×‘-ECS Fargate.
+* `infra-backend/deploy.ps1` â€” ×¡×§×¨×™×¤×˜ ×”×ª×§× ×” ××•×˜×•×ž×˜×™ ×ž×œ×.
 
-1. פתחו את קובץ ההרשאות ב-PowerShell:
+---
+
+## ×©×œ×‘ 1: ×”×’×“×¨×ª Credentials ×œ×—×©×‘×•×Ÿ ×”× ×§×™
+×”×¢×¨×”: ×‘-AWS Academy Learner Lab ×”-Credentials ×”×–×ž× ×™×™× ×ž×ª×—×œ×¤×™× ×‘×›×œ ×”×¤×¢×œ×” ×ž×—×“×© ×©×œ ×”×ž×¢×‘×“×”, ×•×œ×›×Ÿ ×™×© ×œ×¢×“×›×Ÿ ××•×ª× ×œ×¤× ×™ ×”×”×ª×§× ×”. ×œ××—×¨ ×¡×™×•× ×”×”×ª×§× ×” ×”×ž×¢×¨×›×ª ×¨×¦×” ×¢×¦×ž××™×ª ×‘×¢× ×Ÿ ×¢×œ `LabRole` ×•××™× ×” ×ª×œ×•×™×” ×‘-Credentials ×”×ž×§×•×ž×™×™×.
+
+1. ×¤×ª×—×• ××ª ×§×•×‘×¥ ×”×”×¨×©××•×ª ×‘-PowerShell:
 
     notepad "$HOME\.aws\credentials"
 
-2. הדביקו את בלוק ה-`[default]` העדכני מ-**AWS Details -> AWS CLI** ושמרו.
-3. ודאו שהחיבור תקין ושמדובר בחשבון הנקי:
+2. ×”×“×‘×™×§×• ××ª ×‘×œ×•×§ ×”-`[default]` ×”×¢×“×›× ×™ ×ž-**AWS Details -> AWS CLI** ×•×©×ž×¨×•.
+3. ×•×“××• ×©×”×—×™×‘×•×¨ ×ª×§×™×Ÿ ×•×©×ž×“×•×‘×¨ ×‘×—×©×‘×•×Ÿ ×”× ×§×™:
 
     aws sts get-caller-identity --output table
 
 ---
 
-## שלב 2: הרצת סקריפט ההתקנה האוטומטי
-מתוך PowerShell, היכנסו לתיקיית `infra-backend` והריצו את הסקריפט עם מפתח ה-Gemini (ואופציונלית כתובת מייל לקבלת התראות סיום מ-SNS):
+## ×©×œ×‘ 2: ×”×¨×¦×ª ×¡×§×¨×™×¤×˜ ×”×”×ª×§× ×” ×”××•×˜×•×ž×˜×™
+×ž×ª×•×š PowerShell, ×”×™×›× ×¡×• ×œ×ª×™×§×™×™×ª `infra-backend` ×•×”×¨×™×¦×• ××ª ×”×¡×§×¨×™×¤×˜ ×¢× ×ž×¤×ª×— ×”-Gemini (×•××•×¤×¦×™×•× ×œ×™×ª ×›×ª×•×‘×ª ×ž×™×™×œ ×œ×§×‘×œ×ª ×”×ª×¨××•×ª ×¡×™×•× ×ž-SNS):
 
     Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
     cd "<PATH_TO_PROJECT>\infra-backend"
     .\deploy.ps1 -GeminiApiKey "<YOUR_GEMINI_API_KEY>" -NotificationEmail "<YOUR_EMAIL>"
 
-### מה הסקריפט מקים אוטומטית:
-1. טבלת **DynamoDB** בשם `CloudNineJobs` (`jobId` + `itemType`).
-2. שלושה באקטים ייחודיים ב-**S3** לפי מספר החשבון: דוחות ומדיה (עם CORS ומדיניות Lifecycle למחיקה אוטומטית אחרי 30 יום), אחסון סטטי ל-Frontend, ואחסון סטטי לאתר הדמו.
-3. נושא **Amazon SNS** בשם `cloud-nine-notifications` + רישום המייל להתראות (יש לאשר את מייל האימות שמגיע מ-AWS).
-4. **Amazon Cognito User Pool** + App Client + שתי קבוצות הרשאה (`Admins` ו-`Users`) + שני משתמשים מוכנים ומאומתים לבדיקה.
-5. **Amazon ECR** + בנייה והעלאה של האימג' של ה-Playwright Worker מתוך `worker/Dockerfile`.
-6. **ECS Fargate Cluster** + CloudWatch Log Group (`/ecs/cloud-nine-worker-task`) + רישום Task Definition (`2048 CPU`, `4096 MB`).
-7. פריסה והגדרת משתני סביבה של כל 5 פונקציות ה-**AWS Lambda**.
-8. הקמת **AWS Step Functions** (`cloud-nine-orchestrator`) עם Map מקבילי (`MaxConcurrency: 3`), שלב `FinalizeJob` ושלב `NotifyCompletion`.
-9. הקמת **HTTP API Gateway** עם CORS, **Cognito JWT Authorizer**, וכל הנתיבים (`POST /jobs`, `GET /jobs`, `GET /jobs/{jobId}`, `DELETE /jobs/{jobId}`).
-10. הקמת שני **CloudWatch Alarms** (`CloudNine-Orchestrator-Failures` ו-`CloudNine-API-5xx`).
-11. בניית אתר הדמו והעלאתו ל-S3, יצירת `frontend/.env` אוטומטית עם המזהים החדשים, ובניית ה-Frontend והעלאתו ל-S3.
+### ×ž×” ×”×¡×§×¨×™×¤×˜ ×ž×§×™× ××•×˜×•×ž×˜×™×ª:
+1. ×˜×‘×œ×ª **DynamoDB** ×‘×©× `CloudNineJobs` (`jobId` + `itemType`).
+2. ×©×œ×•×©×” ×‘××§×˜×™× ×™×™×—×•×“×™×™× ×‘-**S3** ×œ×¤×™ ×ž×¡×¤×¨ ×”×—×©×‘×•×Ÿ: ×“×•×—×•×ª ×•×ž×“×™×” (×¢× CORS ×•×ž×“×™× ×™×•×ª Lifecycle ×œ×ž×—×™×§×” ××•×˜×•×ž×˜×™×ª ××—×¨×™ 30 ×™×•×), ××—×¡×•×Ÿ ×¡×˜×˜×™ ×œ-Frontend, ×•××—×¡×•×Ÿ ×¡×˜×˜×™ ×œ××ª×¨ ×”×“×ž×•.
+3. × ×•×©× **Amazon SNS** ×‘×©× `cloud-nine-notifications` + ×¨×™×©×•× ×”×ž×™×™×œ ×œ×”×ª×¨××•×ª (×™×© ×œ××©×¨ ××ª ×ž×™×™×œ ×”××™×ž×•×ª ×©×ž×’×™×¢ ×ž-AWS).
+4. **Amazon Cognito User Pool** + App Client + ×©×ª×™ ×§×‘×•×¦×•×ª ×”×¨×©××” (`Admins` ×•-`Users`) + ×©× ×™ ×ž×©×ª×ž×©×™× ×ž×•×›× ×™× ×•×ž××•×ž×ª×™× ×œ×‘×“×™×§×”.
+5. **Amazon ECR** + ×‘× ×™×™×” ×•×”×¢×œ××” ×©×œ ×”××™×ž×’' ×©×œ ×”-Playwright Worker ×ž×ª×•×š `worker/Dockerfile`.
+6. **ECS Fargate Cluster** + CloudWatch Log Group (`/ecs/cloud-nine-worker-task`) + ×¨×™×©×•× Task Definition (`2048 CPU`, `4096 MB`).
+7. ×¤×¨×™×¡×” ×•×”×’×“×¨×ª ×ž×©×ª× ×™ ×¡×‘×™×‘×” ×©×œ ×›×œ 5 ×¤×•× ×§×¦×™×•×ª ×”-**AWS Lambda**.
+8. ×”×§×ž×ª **AWS Step Functions** (`cloud-nine-orchestrator`) ×¢× Map ×ž×§×‘×™×œ×™ (`MaxConcurrency: 3`), ×©×œ×‘ `FinalizeJob` ×•×©×œ×‘ `NotifyCompletion`.
+9. ×”×§×ž×ª **HTTP API Gateway** ×¢× CORS, **Cognito JWT Authorizer**, ×•×›×œ ×”× ×ª×™×‘×™× (`POST /jobs`, `GET /jobs`, `GET /jobs/{jobId}`, `DELETE /jobs/{jobId}`).
+10. ×”×§×ž×ª ×©× ×™ **CloudWatch Alarms** (`CloudNine-Orchestrator-Failures` ×•-`CloudNine-API-5xx`).
+11. ×‘× ×™×™×ª ××ª×¨ ×”×“×ž×• ×•×”×¢×œ××ª×• ×œ-S3, ×™×¦×™×¨×ª `frontend/.env` ××•×˜×•×ž×˜×™×ª ×¢× ×”×ž×–×”×™× ×”×—×“×©×™×, ×•×‘× ×™×™×ª ×”-Frontend ×•×”×¢×œ××ª×• ×œ-S3.
 
 ---
 
-## שלב 3: אימות שההתקנה עבדה
-בסיום הריצה הסקריפט מדפיס את כתובת האתר (`Frontend URL`) ואת פרטי ההתחברות של שני המשתמשים:
-1. היכנסו לכתובת ה-Frontend בדפדפן.
-2. התחברו עם משתמש ה-**Admin** (`admin@cloudnine-demo.com` / `AdminDemo123!`): ודאו שמופיעים תג `Admin` והטאב `Admin Panel`.
-3. הריצו בדיקת UX על אתר הדמו (`Load CloudShop Demo` -> `Run Test`) וודאו שתוך כ-2–3 דקות מתקבל דוח עם צילומי מסך, וידאו וציון UX.
-4. התנתקו והתחברו עם המשתמש הרגיל (`user@cloudnine-demo.com` / `UserDemo123!`): ודאו שמופיע תג `User`, ש-`Admin Panel` מוסתר, ושאין גישה לבדיקות של ה-Admin.
+## ×©×œ×‘ 3: ××™×ž×•×ª ×©×”×”×ª×§× ×” ×¢×‘×“×”
+×‘×¡×™×•× ×”×¨×™×¦×” ×”×¡×§×¨×™×¤×˜ ×ž×“×¤×™×¡ ××ª ×›×ª×•×‘×ª ×”××ª×¨ (`Frontend URL`) ×•××ª ×¤×¨×˜×™ ×”×”×ª×—×‘×¨×•×ª ×©×œ ×©× ×™ ×”×ž×©×ª×ž×©×™×:
+1. ×”×™×›× ×¡×• ×œ×›×ª×•×‘×ª ×”-Frontend ×‘×“×¤×“×¤×Ÿ.
+2. ×”×ª×—×‘×¨×• ×¢× ×ž×©×ª×ž×© ×”-**Admin** (`admin@cloudnine-demo.com` / `<ADMIN_PASSWORD>`): ×•×“××• ×©×ž×•×¤×™×¢×™× ×ª×’ `Admin` ×•×”×˜××‘ `Admin Panel`.
+3. ×”×¨×™×¦×• ×‘×“×™×§×ª UX ×¢×œ ××ª×¨ ×”×“×ž×• (`Load CloudShop Demo` -> `Run Test`) ×•×•×“××• ×©×ª×•×š ×›-2â€“3 ×“×§×•×ª ×ž×ª×§×‘×œ ×“×•×— ×¢× ×¦×™×œ×•×ž×™ ×ž×¡×š, ×•×™×“××• ×•×¦×™×•×Ÿ UX.
+4. ×”×ª× ×ª×§×• ×•×”×ª×—×‘×¨×• ×¢× ×”×ž×©×ª×ž×© ×”×¨×’×™×œ (`user@cloudnine-demo.com` / `<USER_PASSWORD>`): ×•×“××• ×©×ž×•×¤×™×¢ ×ª×’ `User`, ×©-`Admin Panel` ×ž×•×¡×ª×¨, ×•×©××™×Ÿ ×’×™×©×” ×œ×‘×“×™×§×•×ª ×©×œ ×”-Admin.
 
 ---
 
-## פתרון תקלות נפוצות
-* **שגיאת Docker בזמן Push:** ודאו ש-Docker Desktop פתוח ומחובר לפני הרצת הסקריפט. אם האימג' כבר הועלה בעבר ורוצים לעדכן רק תשתית/Frontend, אפשר להריץ עם הדגל `-SkipDocker`.
-* **שגיאת הרשאות ב-S3 Policy:** קורה לפעמים בגלל עיכוב קצר אחרי פתיחת Public Access Block — פשוט מריצים שוב את `deploy.ps1` (הסקריפט אידמפוטנטי ומדלג על מה שכבר קיים).
-* **לא מגיע מייל סיום:** ודאו שלחצתם על קישור ה-`Confirm subscription` במייל שנשלח מ-Amazon SNS.
+## ×¤×ª×¨×•×Ÿ ×ª×§×œ×•×ª × ×¤×•×¦×•×ª
+* **×©×’×™××ª Docker ×‘×–×ž×Ÿ Push:** ×•×“××• ×©-Docker Desktop ×¤×ª×•×— ×•×ž×—×•×‘×¨ ×œ×¤× ×™ ×”×¨×¦×ª ×”×¡×§×¨×™×¤×˜. ×× ×”××™×ž×’' ×›×‘×¨ ×”×•×¢×œ×” ×‘×¢×‘×¨ ×•×¨×•×¦×™× ×œ×¢×“×›×Ÿ ×¨×§ ×ª×©×ª×™×ª/Frontend, ××¤×©×¨ ×œ×”×¨×™×¥ ×¢× ×”×“×’×œ `-SkipDocker`.
+* **×©×’×™××ª ×”×¨×©××•×ª ×‘-S3 Policy:** ×§×•×¨×” ×œ×¤×¢×ž×™× ×‘×’×œ×œ ×¢×™×›×•×‘ ×§×¦×¨ ××—×¨×™ ×¤×ª×™×—×ª Public Access Block â€” ×¤×©×•×˜ ×ž×¨×™×¦×™× ×©×•×‘ ××ª `deploy.ps1` (×”×¡×§×¨×™×¤×˜ ××™×“×ž×¤×•×˜× ×˜×™ ×•×ž×“×œ×’ ×¢×œ ×ž×” ×©×›×‘×¨ ×§×™×™×).
+* **×œ× ×ž×’×™×¢ ×ž×™×™×œ ×¡×™×•×:** ×•×“××• ×©×œ×—×¦×ª× ×¢×œ ×§×™×©×•×¨ ×”-`Confirm subscription` ×‘×ž×™×™×œ ×©× ×©×œ×— ×ž-Amazon SNS.

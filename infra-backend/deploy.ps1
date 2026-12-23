@@ -8,9 +8,9 @@ param(
     [string]$GeminiModel = "gemini-3.5-flash-lite",
     [string]$NotificationEmail = "",
     [string]$AdminEmail = "admin@cloudnine-demo.com",
-    [string]$AdminPassword = "AdminDemo123!",
+    [Parameter(Mandatory=$true)][string]$AdminPassword,
     [string]$UserEmail = "user@cloudnine-demo.com",
-    [string]$UserPassword = "UserDemo123!",
+    [Parameter(Mandatory=$true)][string]$UserPassword,
     [switch]$SkipDocker
 )
 
@@ -381,5 +381,5 @@ Write-Host "Frontend URL : $frontendUrl"
 Write-Host "Demo Shop URL: $demoUrl"
 Write-Host "API Endpoint : $apiEndpoint"
 Write-Host "Cognito Pool : $poolId"
-Write-Host "Admin Login  : $AdminEmail / $AdminPassword"
-Write-Host "User Login   : $UserEmail / $UserPassword"
+Write-Host "Admin Login  : $AdminEmail (password provided via parameter)"
+Write-Host "User Login   : $UserEmail (password provided via parameter)"
