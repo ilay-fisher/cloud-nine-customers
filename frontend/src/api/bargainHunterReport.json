@@ -1,0 +1,82 @@
+{
+  "jobId": "demo1",
+  "personaId": "bargain_hunter",
+  "status": "COMPLETED",
+  "uxScore": 35,
+  "videoKey": "reports/demo1/bargain_hunter/session.webm",
+  "summary": "צייד המבצעים מצא מוצר מתחת ל-100 ש\"ח והגיע לקופה, אבל סינון המחיר היה קבור תחת \"אפשרויות נוספות\" ושדה הקופון נראה כמו חיפוש והחזיר \"קוד לא תקין\" בלי הסבר. הציון משקף שלוש נקודות חיכוך גבוהות (15 כל אחת), שתי בינוניות (7) ושלוש נמוכות (2): 100−65=35.",
+  "steps": [
+    {
+      "stepNumber": 1,
+      "screenshotKey": "reports/demo1/bargain_hunter/step_1.png",
+      "thought": "אני מחפש מיון או סינון לפי מחיר כדי למצוא משהו מתחת ל-100 ש\"ח. ברשימה רואים רק כרטיסי מוצר, בלי סרגל מחיר.",
+      "action": { "type": "scroll", "elementId": null, "value": 600 },
+      "frictionSeverity": "HIGH",
+      "issueDescription": "אין סינון או מיון מחיר גלוי ברשימת המוצרים",
+      "recommendation": "להציג סרגל \"מחיר מקסימלי\" ומיון מהזול ליקר מעל הרשת, בלי לקבור אותם בתפריט"
+    },
+    {
+      "stepNumber": 2,
+      "screenshotKey": "reports/demo1/bargain_hunter/step_2.png",
+      "thought": "רק אחרי גלילה שמתי לב ל\"אפשרויות נוספות\" באפור קטן. אפתח את זה בתקווה שיש שם מחיר.",
+      "action": { "type": "click", "elementId": 2 },
+      "frictionSeverity": "MEDIUM",
+      "issueDescription": "סינון המחיר מוסתר בתוך disclosure אפור בשם \"אפשרויות נוספות\"",
+      "recommendation": "לפתוח את סינון המחיר כברירת מחדל ולתייג אותו \"סינון לפי מחיר\" במקום \"אפשרויות נוספות\""
+    },
+    {
+      "stepNumber": 3,
+      "screenshotKey": "reports/demo1/bargain_hunter/step_3.png",
+      "thought": "יש כאן \"מחיר מקסימלי\". אבחר עד 100 ₪ כדי להישאר בתקציב.",
+      "action": { "type": "select", "elementId": 6, "value": "100" },
+      "frictionSeverity": "LOW",
+      "issueDescription": "אחרי שמוצאים את הסינון, בחירת \"עד 100 ₪\" עובדת",
+      "recommendation": "להשאיר את ברירת המחדל על טווח מחיר נפוץ ולהציג כמה מוצרים נשארו אחרי הסינון"
+    },
+    {
+      "stepNumber": 4,
+      "screenshotKey": "reports/demo1/bargain_hunter/step_4.png",
+      "thought": "כבל טעינה USB-C ב-39 ₪ הוא הזול ביותר שעדיין שימושי. אכנס למוצר.",
+      "action": { "type": "click", "elementId": 8 },
+      "frictionSeverity": "LOW",
+      "issueDescription": "",
+      "recommendation": ""
+    },
+    {
+      "stepNumber": 5,
+      "screenshotKey": "reports/demo1/bargain_hunter/step_5.png",
+      "thought": "39 ₪, בתוך התקציב. אוסיף לסל ואז אחפש קופון לפני התשלום.",
+      "action": { "type": "click", "elementId": 3 },
+      "frictionSeverity": "LOW",
+      "issueDescription": "",
+      "recommendation": ""
+    },
+    {
+      "stepNumber": 6,
+      "screenshotKey": "reports/demo1/bargain_hunter/step_6.png",
+      "thought": "בסל יש שדה עם placeholder \"חיפוש...\" וכפתור \"אישור\". אני מניח שזה קופון ומקליד STUDENT10.",
+      "action": { "type": "type", "elementId": 9, "value": "STUDENT10" },
+      "frictionSeverity": "HIGH",
+      "issueDescription": "שדה הקופון נראה כמו חיפוש: placeholder \"חיפוש...\" וכפתור מעורפל \"אישור\"",
+      "recommendation": "לתייג את השדה \"קוד קופון\", placeholder לדוגמה \"למשל SAVE10\", וכפתור \"החל קופון\""
+    },
+    {
+      "stepNumber": 7,
+      "screenshotKey": "reports/demo1/bargain_hunter/step_7.png",
+      "thought": "לחצתי אישור וקיבלתי רק \"קוד לא תקין\". אין דוגמה לקוד תקין ואין הנחה אחרת על הסכום.",
+      "action": { "type": "click", "elementId": 10 },
+      "frictionSeverity": "HIGH",
+      "issueDescription": "החלת קופון מחזירה \"קוד לא תקין\" בלי הסבר, בלי קוד לדוגמה ובלי עדכון מחיר",
+      "recommendation": "להציג הודעת שגיאה שמסבירה למה הקוד נדחה, ולהראות את המחיר לפני ואחרי הנחה כשהקוד תקין"
+    },
+    {
+      "stepNumber": 8,
+      "screenshotKey": "reports/demo1/bargain_hunter/step_8.png",
+      "thought": "הקופון לא עבד, אבל 39 ₪ עדיין בתקציב. כפתור \"מעבר לתשלום\" חיוור וקשה לראות, ובכל זאת הגעתי לקופה.",
+      "action": { "type": "done", "elementId": null },
+      "frictionSeverity": "MEDIUM",
+      "issueDescription": "כפתור המעבר לתשלום חיוור וקשה לזיהוי אחרי כישלון הקופון",
+      "recommendation": "להדגיש את \"מעבר לתשלום\" בצבע בולט ולהשאיר את ניסיון הקופון כשלב נפרד שלא מסתיר את ההמשך"
+    }
+  ]
+}

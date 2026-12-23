@@ -39,6 +39,7 @@ export type PersonaId =
   | 'non_tech_user'
   | 'impatient_mobile_shopper'
   | 'skeptical_buyer'
+  | 'bargain_hunter'
 
 export interface JobRequest {
   url: string
@@ -57,4 +58,5 @@ export const PERSONAS: PersonaInfo[] = [
   { id: 'non_tech_user', name: 'Non-Tech User', description: 'Struggles with complex UI and jargon.' },
   { id: 'impatient_mobile_shopper', name: 'Impatient Mobile Shopper', description: 'Wants fast checkout on mobile; abandons slow flows.' },
   { id: 'skeptical_buyer', name: 'Skeptical Buyer', description: 'Questions trust signals, pricing, and guarantees.' },
+  { id: 'bargain_hunter', name: 'Bargain Hunter', description: 'Hunts the cheapest option and a coupon; blocked by hidden price filters and a confusing discount field.' },
 ]

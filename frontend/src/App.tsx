@@ -24,6 +24,7 @@ const DEFAULT_PERSONAS: PersonaId[] = [
   'non_tech_user',
   'impatient_mobile_shopper',
   'skeptical_buyer',
+  'bargain_hunter',
 ]
 
 export default function App() {
@@ -328,7 +329,7 @@ export default function App() {
                   <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
                     <div className="h-full bg-indigo-600 transition-all" style={{ width: `${progress}%` }} />
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mt-4">
                     {selected.map((p) => (
                       <div key={p} className="border border-slate-200 rounded-xl p-4">
                         <div className="font-medium text-slate-800">{p}</div>
