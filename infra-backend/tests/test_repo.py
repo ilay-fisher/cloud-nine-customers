@@ -71,3 +71,44 @@ def test_text_files_are_lf_and_ps1_safe_for_windows():
     assert git("check-attr", "text", "--", "a.png").strip().endswith("unset")
     # nothing in the repository itself has CRLF, so the attributes renormalise nothing
     assert not [line for line in git("ls-files", "--eol").splitlines() if line.startswith(("i/crlf", "i/mixed"))]
+
+
+def dockerfile_stages():
+    """[(FROM line, [instruction lines])] of the worker image, comments removed."""
+    text = (REPO / "worker" / "Dockerfile").read_text("utf-8").replace("\\\n", " ")
+    stages = []
+    for line in text.splitlines():
+        if line.startswith("FROM "):
+            stages.append((line, []))
+        elif line.strip() and not line.startswith("#"):
+            stages[-1][1].append(line)
+    return stages
+
+
+def test_worker_image_needs_no_base_image_unpack():
+    """RUN or WORKDIR on top of the Playwright image makes BuildKit unpack it: that filled CloudShell."""
+    _, final = dockerfile_stages()[-1]
+    assert {line.split()[0] for line in final} <= {"COPY", "ENV", "USER", "CMD"}
+    assert all(line.startswith("COPY --link ") for line in final if line.startswith("COPY "))
+    assert "USER pwuser" in final
+    assert 'CMD ["python", "/app/run.py"]' in final
+    env = " ".join(line for line in final if line.startswith("ENV "))
+    for setting in ("PYTHONPATH=/app/deps", "PYTHONUNBUFFERED=1", "OUTPUT_DIR=/tmp/out", "AWS_REGION=us-east-1"):
+        assert setting in env
+
+
+def test_worker_image_dependencies_match_the_base_image():
+    deps, final = dockerfile_stages()
+    # noble ships Python 3.12; bookworm's glibc is older than noble's, so its wheels load there
+    assert deps[0] == "FROM python:3.12-slim-bookworm AS deps"
+    assert any("pip install" in line and "--target /deps" in line for line in deps[1])
+    assert "COPY --link --from=deps /deps /app/deps" in final[1]
+    version = re.search(r"^playwright==(\S+)", (REPO / "worker" / "requirements.txt").read_text("utf-8"), re.M)[1]
+    assert final[0] == f"FROM mcr.microsoft.com/playwright/python:v{version}-noble"
+
+
+def test_install_md_documents_the_image_build():
+    text = install_md()
+    for needed in ("buildx", "docker buildx rm", "3.5GB", "-SkipDocker"):
+        assert needed in text, needed
+    assert "900MB" in text  # the CloudShell home directory note stays
