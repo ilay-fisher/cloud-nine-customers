@@ -1092,21 +1092,25 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
                   </div>
 
                   <div className="relative bg-slate-950 flex items-center justify-center min-h-[320px]">
-                    {shotView === 'media' ? (
-                      <ScreenshotImage
-                        imageKey={`${replayStep.screenshotKey}:${shotState?.attempt ?? 0}`}
-                        src={replayStep.screenshotUrl}
-                        alt={`Step ${replayStep.stepNumber}`}
-                        onError={() => activeJobMeta && media.fail(activeJobMeta.jobId, replayStep.screenshotKey)}
-                      />
-                    ) : (
-                      <MediaFallback
-                        label="Screenshot"
-                        loading={shotView === 'refreshing'}
-                        error={shotState?.error}
-                        onRetry={() => activeJobMeta && media.retry(activeJobMeta.jobId, replayStep.screenshotKey)}
-                      />
-                    )}
+                    <ScreenshotImage
+                      key={activeJobMeta?.jobId}
+                      screenshotKey={replayStep.screenshotKey}
+                      attempt={shotState?.attempt}
+                      viewport={activeJobMeta?.viewport}
+                      src={replayStep.screenshotUrl}
+                      alt={`Step ${replayStep.stepNumber}`}
+                      onError={() => activeJobMeta && media.fail(activeJobMeta.jobId, replayStep.screenshotKey)}
+                      fallback={
+                        shotView !== 'media' && (
+                          <MediaFallback
+                            label="Screenshot"
+                            loading={shotView === 'refreshing'}
+                            error={shotState?.error}
+                            onRetry={() => activeJobMeta && media.retry(activeJobMeta.jobId, replayStep.screenshotKey)}
+                          />
+                        )
+                      }
+                    />
                     <span className="absolute top-3 left-3 text-xs bg-indigo-600/90 text-white px-2.5 py-1 rounded-md font-mono">
                       {replayStep.action.type}{' '}
                       {replayStep.action.elementId != null ? `#${replayStep.action.elementId}` : ''}
