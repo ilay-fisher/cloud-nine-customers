@@ -67,10 +67,11 @@ A killed or timed-out container cannot write `FAILED`. Add a `Catch` in Step Fun
   Exit `1` also means: the run finished and uploaded its report, but the final status could not be written
   to DynamoDB, so the row may still say `RUNNING`. The Step Functions `Catch` must mark it failed.
 
-## 5. Step Functions timeout: 180 s
+## 5. Step Functions timeout
 
-Keep `TimeoutSeconds: 180` and `MaxConcurrency: 3`, as in the work plan. With `ecs:runTask.sync`, `TimeoutSeconds` counts
-the whole wait for the task, so it also includes Fargate start-up and pulling the 1.1 GB image. That is why the worker's own
+The work plan says `TimeoutSeconds: 180` and `MaxConcurrency: 3`. The deployed state machine uses 420 since 2026-12-23,
+which an earlier version of this document suggested. The worker is built to fit 180, so both work; the group decides.
+With `ecs:runTask.sync`, `TimeoutSeconds` counts the whole wait for the task, so it also includes Fargate start-up and pulling the 1.1 GB image. That is why the worker's own
 budget is 100 s: steps end by 75 s, the summary by 100 s, and in the worst case browsing ends at about 109 s, plus closing
 the browser and the upload. If start-up takes 60 s, that worst case leaves only about 11 s.
 **Please measure the time from task start to the first log line** in the first cloud run. If it is much over 60 s, lower
