@@ -1,0 +1,121 @@
+{
+    "taskDefinitionArn":  "arn:aws:ecs:us-east-1:841574543451:task-definition/cloud-nine-worker-task:7",
+    "containerDefinitions":  [
+                                 {
+                                     "name":  "cloud-nine-worker",
+                                     "image":  "841574543451.dkr.ecr.us-east-1.amazonaws.com/cloud-nine-worker:latest",
+                                     "cpu":  0,
+                                     "portMappings":  [
+
+                                                      ],
+                                     "essential":  true,
+                                     "environment":  [
+                                                         {
+                                                             "name":  "S3_BUCKET",
+                                                             "value":  "cloud-nine-reports-tti-2026"
+                                                         },
+                                                         {
+                                                             "name":  "GEMINI_MODEL",
+                                                             "value":  "gemini-3.5-flash-lite"
+                                                         },
+                                                         {
+                                                             "name":  "JOBS_TABLE",
+                                                             "value":  "CloudNineJobs"
+                                                         },
+                                                         {
+                                                             "name":  "LLM_PROVIDER",
+                                                             "value":  "gemini"
+                                                         },
+                                                         {
+                                                             "name":  "GEMINI_API_KEY",
+                                                             "value":  "\u003cYOUR_GEMINI_API_KEY\u003e"
+                                                         }
+                                                     ],
+                                     "environmentFiles":  [
+
+                                                          ],
+                                     "mountPoints":  [
+
+                                                     ],
+                                     "volumesFrom":  [
+
+                                                     ],
+                                     "ulimits":  [
+
+                                                 ],
+                                     "logConfiguration":  {
+                                                              "logDriver":  "awslogs",
+                                                              "options":  {
+                                                                              "awslogs-group":  "/ecs/cloud-nine-worker-task",
+                                                                              "awslogs-create-group":  "true",
+                                                                              "awslogs-region":  "us-east-1",
+                                                                              "awslogs-stream-prefix":  "ecs"
+                                                                          },
+                                                              "secretOptions":  [
+
+                                                                                ]
+                                                          },
+                                     "systemControls":  [
+
+                                                        ]
+                                 }
+                             ],
+    "family":  "cloud-nine-worker-task",
+    "taskRoleArn":  "arn:aws:iam::841574543451:role/LabRole",
+    "executionRoleArn":  "arn:aws:iam::841574543451:role/LabRole",
+    "networkMode":  "awsvpc",
+    "revision":  7,
+    "volumes":  [
+
+                ],
+    "status":  "ACTIVE",
+    "requiresAttributes":  [
+                               {
+                                   "name":  "com.amazonaws.ecs.capability.logging-driver.awslogs"
+                               },
+                               {
+                                   "name":  "ecs.capability.execution-role-awslogs"
+                               },
+                               {
+                                   "name":  "com.amazonaws.ecs.capability.ecr-auth"
+                               },
+                               {
+                                   "name":  "com.amazonaws.ecs.capability.docker-remote-api.1.19"
+                               },
+                               {
+                                   "name":  "com.amazonaws.ecs.capability.task-iam-role"
+                               },
+                               {
+                                   "name":  "ecs.capability.execution-role-ecr-pull"
+                               },
+                               {
+                                   "name":  "com.amazonaws.ecs.capability.docker-remote-api.1.18"
+                               },
+                               {
+                                   "name":  "ecs.capability.task-eni"
+                               },
+                               {
+                                   "name":  "com.amazonaws.ecs.capability.docker-remote-api.1.29"
+                               }
+                           ],
+    "placementConstraints":  [
+
+                             ],
+    "compatibilities":  [
+                            "EC2",
+                            "MANAGED_INSTANCES",
+                            "FARGATE"
+                        ],
+    "runtimePlatform":  {
+                            "cpuArchitecture":  "X86_64",
+                            "operatingSystemFamily":  "LINUX"
+                        },
+    "requiresCompatibilities":  [
+                                    "FARGATE"
+                                ],
+    "cpu":  "2048",
+    "memory":  "4096",
+    "registeredAt":  "2026-12-20T10:11:15.234000+02:00",
+    "registeredBy":  "arn:aws:sts::841574543451:assumed-role/voclabs/user5574467=tal.vaizbord@gmail.com",
+    "enableFaultInjection":  false
+}

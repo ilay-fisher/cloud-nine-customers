@@ -1,0 +1,128 @@
+﻿{
+    "Comment":  "Cloud Nine Customers - Parallel Persona UX Testing Orchestrator",
+    "QueryLanguage":  "JSONPath",
+    "StartAt":  "RunPersonasInParallel",
+    "States":  {
+                   "RunPersonasInParallel":  {
+                                                 "Type":  "Map",
+                                                 "ItemsPath":  "$.personas",
+                                                 "MaxConcurrency":  3,
+                                                 "ItemSelector":  {
+                                                                      "jobId.$":  "$.jobId",
+                                                                      "url.$":  "$.url",
+                                                                      "goal.$":  "$.goal",
+                                                                      "viewport.$":  "$.viewport",
+                                                                      "personaId.$":  "$$.Map.Item.Value"
+                                                                  },
+                                                 "ItemProcessor":  {
+                                                                       "ProcessorConfig":  {
+                                                                                               "Mode":  "INLINE"
+                                                                                           },
+                                                                       "StartAt":  "RunPersonaWorker",
+                                                                       "States":  {
+                                                                                      "RunPersonaWorker":  {
+                                                                                                               "Type":  "Task",
+                                                                                                               "Resource":  "arn:aws:states:::ecs:runTask.sync",
+                                                                                                               "Parameters":  {
+                                                                                                                                  "LaunchType":  "FARGATE",
+                                                                                                                                  "Cluster":  "arn:aws:ecs:us-east-1:841574543451:cluster/cloud-nine-cluster",
+                                                                                                                                  "TaskDefinition":  "cloud-nine-worker-task",
+                                                                                                                                  "NetworkConfiguration":  {
+                                                                                                                                                               "AwsvpcConfiguration":  {
+                                                                                                                                                                                           "Subnets":  [
+                                                                                                                                                                                                           "subnet-040ab7a0b49548ef8",
+                                                                                                                                                                                                           "subnet-053e62ebadba55d1c"
+                                                                                                                                                                                                       ],
+                                                                                                                                                                                           "SecurityGroups":  [
+                                                                                                                                                                                                                  "sg-05159894f32870711"
+                                                                                                                                                                                                              ],
+                                                                                                                                                                                           "AssignPublicIp":  "ENABLED"
+                                                                                                                                                                                       }
+                                                                                                                                                           },
+                                                                                                                                  "Overrides":  {
+                                                                                                                                                    "ContainerOverrides":  [
+                                                                                                                                                                               {
+                                                                                                                                                                                   "Name":  "cloud-nine-worker",
+                                                                                                                                                                                   "Environment":  [
+                                                                                                                                                                                                       {
+                                                                                                                                                                                                           "Name":  "JOB_ID",
+                                                                                                                                                                                                           "Value.$":  "$.jobId"
+                                                                                                                                                                                                       },
+                                                                                                                                                                                                       {
+                                                                                                                                                                                                           "Name":  "PERSONA",
+                                                                                                                                                                                                           "Value.$":  "$.personaId"
+                                                                                                                                                                                                       },
+                                                                                                                                                                                                       {
+                                                                                                                                                                                                           "Name":  "URL",
+                                                                                                                                                                                                           "Value.$":  "$.url"
+                                                                                                                                                                                                       },
+                                                                                                                                                                                                       {
+                                                                                                                                                                                                           "Name":  "GOAL",
+                                                                                                                                                                                                           "Value.$":  "$.goal"
+                                                                                                                                                                                                       },
+                                                                                                                                                                                                       {
+                                                                                                                                                                                                           "Name":  "VIEWPORT",
+                                                                                                                                                                                                           "Value.$":  "$.viewport"
+                                                                                                                                                                                                       }
+                                                                                                                                                                                                   ]
+                                                                                                                                                                               }
+                                                                                                                                                                           ]
+                                                                                                                                                }
+                                                                                                                              },
+                                                                                                               "Catch":  [
+                                                                                                                             {
+                                                                                                                                 "ErrorEquals":  [
+                                                                                                                                                     "States.ALL"
+                                                                                                                                                 ],
+                                                                                                                                 "ResultPath":  "$.error",
+                                                                                                                                 "Next":  "PersonaWorkerFailed"
+                                                                                                                             }
+                                                                                                                         ],
+                                                                                                               "End":  true
+                                                                                                           },
+                                                                                      "PersonaWorkerFailed":  {
+                                                                                                                  "Type":  "Pass",
+                                                                                                                  "End":  true
+                                                                                                              }
+                                                                                  }
+                                                                   },
+                                                 "ResultPath":  "$.mapResults",
+                                                 "Next":  "FinalizeJob"
+                                             },
+                   "FinalizeJob":  {
+                                       "Type":  "Task",
+                                       "Resource":  "arn:aws:states:::lambda:invoke",
+                                       "Parameters":  {
+                                                          "FunctionName":  "cloud-nine-finalize-job",
+                                                          "Payload":  {
+                                                                          "jobId.$":  "$.jobId"
+                                                                      }
+                                                      },
+                                       "Next":  "NotifyCompletion"
+                                   },
+                   "NotifyCompletion":  {
+                                            "Type":  "Task",
+                                            "Resource":  "arn:aws:states:::sns:publish",
+                                            "Parameters":  {
+                                                               "TopicArn":  "arn:aws:sns:us-east-1:841574543451:cloud-nine-notifications",
+                                                               "Subject.$":  "$.Payload.notificationSubject",
+                                                               "Message.$":  "$.Payload.notificationMessage"
+                                                           },
+                                            "ResultPath":  "$.snsResult",
+                                            "Catch":  [
+                                                          {
+                                                              "ErrorEquals":  [
+                                                                                  "States.ALL"
+                                                                              ],
+                                                              "ResultPath":  "$.notifyError",
+                                                              "Next":  "NotificationSkipped"
+                                                          }
+                                                      ],
+                                            "End":  true
+                                        },
+                   "NotificationSkipped":  {
+                                               "Type":  "Pass",
+                                               "End":  true
+                                           }
+               }
+}
