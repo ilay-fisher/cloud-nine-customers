@@ -31,16 +31,25 @@ function Write-Check($ok, $check, $detail) {
 }
 
 # the query values go through a file: inline JSON loses its quotes on the way to the CLI
-$valuesPath = Join-Path ([System.IO.Path]::GetTempPath()) "cloud-nine-verify-$([guid]::NewGuid()).json"
-[System.IO.File]::WriteAllText($valuesPath, (@{ ":j" = @{ S = $JobId } } | ConvertTo-Json -Compress), [System.Text.UTF8Encoding]::new($false))
+# Generated files go in a fresh directory of this run's own: a random name, no -Force (an existing
+# path is an error), closed to other users before anything is written. The user temp folder on Windows
+# is private already. $IsWindows does not exist in Windows PowerShell 5.1.
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("cloud-nine-verify-" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
+    if ([System.IO.Path]::DirectorySeparatorChar -eq '/') {
+        & chmod 700 $tmp
+        if ($LASTEXITCODE -ne 0) { throw "chmod of the temp directory failed." }
+    }
+    $valuesPath = "$tmp/query-values.json"
+    [System.IO.File]::WriteAllText($valuesPath, (@{ ":j" = @{ S = $JobId } } | ConvertTo-Json -Compress), [System.Text.UTF8Encoding]::new($false))
     $answer = Invoke-Aws @("dynamodb", "query", "--table-name", "CloudNineJobs", "--key-condition-expression", "jobId = :j", "--expression-attribute-values", "file://$valuesPath", "--consistent-read", "--region", $Region, "--output", "json")
     $items = @(($answer | ConvertFrom-Json).Items)
 } catch {
     Write-Check $false "query CloudNineJobs for $JobId" "$_"
     exit 1
 } finally {
-    Remove-Item $valuesPath -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
 
 $meta = $items | Where-Object { $_.itemType.S -eq "METADATA" }

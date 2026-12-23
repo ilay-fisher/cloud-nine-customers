@@ -24,8 +24,16 @@ if ($LlmProvider -eq "gemini" -and -not $GeminiApiKey) {
 }
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $root = Split-Path -Parent $PSScriptRoot
-$tmp  = Join-Path ([System.IO.Path]::GetTempPath()) "cloud-nine-deploy"
-New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+# Generated files go in a fresh directory of this run's own: a random name, no -Force (an existing
+# path is an error), closed to other users before anything is written. The user temp folder on Windows
+# is private already. $IsWindows does not exist in Windows PowerShell 5.1.
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("cloud-nine-deploy-" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $tmp | Out-Null
+try {   # the body is not indented; the finally block at the end removes $tmp
+if ([System.IO.Path]::DirectorySeparatorChar -eq '/') {
+    & chmod 700 $tmp
+    if ($LASTEXITCODE -ne 0) { throw "chmod of the temp directory failed." }
+}
 
 function Write-JsonFile($path, $obj) {
     $json = if ($obj -is [string]) { $obj } else { $obj | ConvertTo-Json -Depth 15 }
@@ -427,3 +435,6 @@ Write-Host "Cognito Pool : $poolId"
 if ($LlmProvider -eq "mock") { Write-Host "LLM provider : mock (the findings in reports are simulated)" }
 Write-Host "Admin Login  : $AdminEmail (password provided via parameter)"
 Write-Host "User Login   : $UserEmail (password provided via parameter)"
+} finally {
+    Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+}
