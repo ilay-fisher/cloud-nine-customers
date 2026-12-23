@@ -1,6 +1,6 @@
 // Features: F01 Cognito Auth, F02 RBAC Scope, F03 Create, F05 List, F06 Reports, F07 Delete
 import type { JobRequest, Report, PersonaId } from '../types'
-import { pollForReports } from './polling'
+import { HttpError, pollForReports } from './polling'
 import { createExpiry } from './session'
 
 const API_URL = (import.meta.env.VITE_API_URL || 'https://0yr75qeir3.execute-api.us-east-1.amazonaws.com').replace(/\/$/, '')
@@ -169,7 +169,10 @@ export async function pollReports(
       headers,
     })
     if (res.status === 401) throw expired(headers.Authorization)
-    if (!res.ok) return null
+    if (!res.ok) {
+      const data = await res.json().catch(() => null)
+      throw new HttpError(res.status, data?.error || data?.message || `Failed to load report (${res.status})`)
+    }
     const data = await res.json()
     return { status: data.status, reports: Array.isArray(data.reports) ? data.reports : [] }
   }, personas.length, undefined, isCancelled)
