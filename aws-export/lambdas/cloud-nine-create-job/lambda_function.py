@@ -13,7 +13,7 @@ sfn = boto3.client("stepfunctions", region_name="us-east-1")
 TABLE_NAME = os.environ["TABLE_NAME"]
 STATE_MACHINE_ARN = os.environ["STATE_MACHINE_ARN"]
 ALLOWED_VIEWPORTS = {"desktop", "mobile"}
-ALLOWED_PERSONAS = {"non_tech_user", "impatient_mobile_shopper", "skeptical_buyer"}
+ALLOWED_PERSONAS = {"non_tech_user", "impatient_mobile_shopper", "skeptical_buyer", "bargain_hunter"}
 
 CORS_HEADERS = {
     "Content-Type": "application/json",
