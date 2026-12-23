@@ -42,7 +42,7 @@ STEP_TOOL = {
                 "type": "object",
                 "properties": {
                     "type": {"type": "string", "enum": ACTION_TYPES},
-                    "elementId": {"type": ["integer", "null"], "description": "Number of the marked box. Required for click/type/select."},
+                    "elementId": {"type": ["integer", "null"], "description": "Number of the marked element. Required for click/type/select."},
                     "value": {"type": "string", "description": "Text to type, option to select, or 'up'/'down' for scroll."},
                 },
                 "required": ["type"],
@@ -100,6 +100,9 @@ class StepContext:
 def system_prompt(persona: Persona, language: str, screenshot: bool = True) -> str:
     """screenshot=False (OBSERVATION_MODE=text): the model only gets the element list."""
     sees = ("You see a screenshot where every interactive element has a coloured box with a number. "
+            "These coloured boxes and number tags are added by the test tool and are not part of the website. "
+            "Never describe or judge their colour, their look, or anything they cover: "
+            "the element's own colours are what is inside the box. "
             if screenshot else
             "You get no screenshot, only a numbered list of the interactive elements on the page. ")
     lang = "Hebrew" if language == "he" else "English"
