@@ -56,7 +56,9 @@ class Config:
     max_steps: int = field(default_factory=lambda: _env_int("MAX_STEPS", 10))          # hard cap 8-10
     step_delay_min: float = field(default_factory=lambda: _env_float("STEP_DELAY_MIN", 2.0))
     step_delay_max: float = field(default_factory=lambda: _env_float("STEP_DELAY_MAX", 3.0))
-    max_runtime_s: int = field(default_factory=lambda: _env_int("MAX_RUNTIME_SECONDS", 150))  # Fargate task timeout is 180s
+    # Steps + summary. The 180 s task timeout also counts container start, so the default leaves room for it
+    # (arithmetic in agent.py). The handoff provider needs much more.
+    max_runtime_s: int = field(default_factory=lambda: _env_int("MAX_RUNTIME_SECONDS", 100))
     loop_repeat_limit: int = field(default_factory=lambda: _env_int("LOOP_REPEAT_LIMIT", 3))
     allowed_hosts: str = field(default_factory=lambda: _env("ALLOWED_HOSTS", ""))  # comma list; empty = start URL's host only
 

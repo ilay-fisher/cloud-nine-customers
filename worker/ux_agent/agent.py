@@ -22,17 +22,21 @@ from .storage import Storage
 
 log = logging.getLogger(__name__)
 
-# Runtime budget. ECS/Step Functions kills the task at 180 s; with the default MAX_RUNTIME_SECONDS=150:
-#   0 .. 125 s  steps. No LLM request or retry may run past 125 s (150 - SUMMARY_RESERVE_S), and no new
-#               step starts after 120 s (125 - MIN_CALL_S).
-#   .. 150 s    summary. Its requests and retries end by 150 s; skipped if less than MIN_CALL_S is left.
-#   150 .. 180  close the browser (video), write and upload the report, final status: 30 s.
-# Worst case: a decision arrives at 125 s and its action is slow and leaves the site (read href 10 s +
-# click 5 s + settle 3 s + go back 10 s + settle 3 s + sleep 3 s), ending at 159 s. The summary is then
-# skipped and 21 s remain. "Settle" is browser.SETTLE_CAP_MS.
+# Runtime budget. Step Functions gives each task 180 s, and with ecs:runTask.sync that includes starting the
+# container and pulling the ~1.1 GB image. With the default MAX_RUNTIME_SECONDS=100, counted from the start
+# of the run:
+#   0 .. 75 s   steps (browser launch and first page load included). No LLM request or retry may run past
+#               75 s (100 - SUMMARY_RESERVE_S), and no new step starts after 70 s (75 - MIN_CALL_S).
+#   .. 100 s    summary. Its requests and retries end by 100 s; skipped if less than MIN_CALL_S is left.
+#   100 .. 180  80 s for what the budget does not cover: about 60 s of container start-up, then closing the
+#               browser (video), writing and uploading the report and the final status in the other 20 s.
+# Worst case: a decision arrives at 75 s and its action is slow and leaves the site (read href 10 s +
+# click 5 s + settle 3 s + go back 10 s + settle 3 s + sleep 3 s = 34 s), ending at 109 s. The summary is then
+# skipped, and after 60 s of start-up only 11 s remain for close and upload. "Settle" is browser.SETTLE_CAP_MS.
 # The LLM limits are wall-clock: llm.wall_clock abandons a call still running at its deadline (a reply that
 # trickles in passes every socket timeout); a deadline under 1 s away is waited for 1 s.
-# Not bounded here: video flush and upload time, and container start-up.
+# Not bounded here: video flush and upload time, and container start-up (60 s is an allowance, not measured).
+# The handoff provider waits for a person or agent, so it needs a much larger MAX_RUNTIME_SECONDS.
 SUMMARY_RESERVE_S = 25
 STATUS_GRACE_S = 20  # status write retries may start until this long after MAX_RUNTIME_SECONDS
 
@@ -133,6 +137,8 @@ def _run(cfg: Config, storage: Storage) -> dict:
     allowed = {h.strip() for h in cfg.allowed_hosts.split(",") if h.strip()} or {urlparse(cfg.url).hostname}
 
     log.info("job=%s persona=%s viewport=%s llm=%s url=%s", cfg.job_id, persona.id, cfg.viewport, llm.name, cfg.url)
+    if llm.name == "mock":  # it is the image default, so its report must not pass for a real one
+        log.warning("LLM_PROVIDER=mock: no model is called; the findings and score in this report are simulated")
     storage.set_status("RUNNING")
     t0 = time.monotonic()
     summary_deadline = t0 + cfg.max_runtime_s
