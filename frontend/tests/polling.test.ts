@@ -1,14 +1,14 @@
 // Tests for report polling and partial-result detection (R4).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { MAX_CONSECUTIVE_FAILURES, missingPersonas, pollForReports, POLL_INTERVAL_MS, POLL_MAX_ATTEMPTS } from '../src/api/polling.ts'
+import { HttpError, MAX_CONSECUTIVE_FAILURES, missingPersonas, pollForReports, POLL_INTERVAL_MS, POLL_MAX_ATTEMPTS } from '../src/api/polling.ts'
 import type { PollResult } from '../src/api/polling.ts'
 import { SessionExpiredError } from '../src/api/session.ts'
 import type { Report } from '../src/types.ts'
 
 const reports = (...ids: string[]) => ids.map((personaId) => ({ personaId }) as Report)
 
-function poll(answer: (attempt: number) => PollResult | null, expected = 4) {
+function poll(answer: (attempt: number) => PollResult, expected = 4) {
   let attempt = 0
   let waited = 0
   const done = pollForReports(async () => answer(++attempt), expected, async (ms) => {
@@ -33,8 +33,8 @@ test('R4: polling gives up at the ceiling', async () => {
   assert.equal(run.stats().attempt, POLL_MAX_ATTEMPTS)
 })
 
-test('R4: non-OK responses are skipped and all reports end the poll early', async () => {
-  const run = poll((n) => (n < 3 ? null : { status: 'RUNNING', reports: reports('a', 'b') }), 2)
+test('R4: all reports end the poll early', async () => {
+  const run = poll((n) => ({ status: 'RUNNING', reports: n < 3 ? [] : reports('a', 'b') }), 2)
   assert.equal((await run.done).length, 2)
   assert.equal(run.stats().attempt, 3)
 })
@@ -83,4 +83,33 @@ test('R4: a cancelled poll sends no further requests', async () => {
   )
   await assert.rejects(done, /cancelled/)
   assert.equal(calls, 2)
+})
+
+for (const status of [429, 500, 503]) {
+  test(`F3: repeated HTTP ${status} stops with a clear message`, async () => {
+    const run = poll(() => {
+      throw new HttpError(status, 'Internal server error')
+    })
+    await assert.rejects(run.done, new RegExp(`kept returning an error \\(HTTP ${status}`))
+    assert.equal(run.stats().attempt, MAX_CONSECUTIVE_FAILURES)
+  })
+}
+
+for (const status of [403, 404]) {
+  test(`F3: HTTP ${status} ends the poll at once with its message`, async () => {
+    const run = poll(() => {
+      throw new HttpError(status, 'Job j1 not found')
+    })
+    await assert.rejects(run.done, { message: 'Job j1 not found' })
+    assert.equal(run.stats().attempt, 1)
+  })
+}
+
+test('F3: HTTP and network failures share a counter that a success resets', async () => {
+  const run = poll((n) => {
+    if (n % MAX_CONSECUTIVE_FAILURES === 0) return { status: n >= 20 ? 'COMPLETED' : 'RUNNING', reports: [] }
+    throw n % 2 ? new HttpError(502, 'bad gateway') : new TypeError('Failed to fetch')
+  })
+  await run.done
+  assert.equal(run.stats().attempt, 20)
 })

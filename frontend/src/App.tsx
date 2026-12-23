@@ -3,6 +3,7 @@ import { useState, useEffect, useRef, type ReactNode, type FormEvent } from 'rea
 import type { Report, PersonaId, JobRequest } from './types'
 import { PERSONAS } from './types'
 import * as api from './api/jobsApi'
+import { averageScore, failedPersonas, initialReport, isAuditFailed, jobScore } from './report/outcome'
 import { missingPersonas, noReportsMessage } from './api/polling'
 import { createSessionLife } from './api/session'
 import { applyResume, captureResume, type ResumePoint } from './media/resume'
@@ -319,7 +320,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
         goal: job.goal,
         personas: job.personas,
       })
-      setActivePersona(fetched[0].personaId as PersonaId)
+      setActivePersona(initialReport(fetched)?.personaId as PersonaId)
       setSeverityFilter('ALL')
       setReplayIndex(0)
       setPlaying(false)
@@ -376,7 +377,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
       media.reset()
       setReports(fetched)
       setActiveJobMeta({ jobId, url: cleanUrl, viewport, goal: cleanGoal, personas: req.personas })
-      setActivePersona((fetched[0]?.personaId as PersonaId) || selected[0])
+      setActivePersona((initialReport(fetched)?.personaId as PersonaId) || selected[0])
       setSeverityFilter('ALL')
       setReplayIndex(0)
       setPlaying(false)
@@ -422,7 +423,11 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
   const videoState = activeVideoKey ? mediaStates[activeVideoKey] : undefined
   const videoView = mediaView(activeReport?.videoUrl, videoState)
   const missing = missingPersonas(activeJobMeta?.personas, reports)
-  const auditFailed = activeJobMeta !== null && reports.length === 0
+  const auditFailed = activeJobMeta !== null && isAuditFailed(reports)
+  const failed = failedPersonas(reports)
+  const activeFailed = activeReport?.status === 'FAILED'
+  // A failed persona usually has nothing to replay or break down.
+  const hasNoSteps = activeFailed && activeReport.steps.length === 0
   const severityCounts = activeReport
     ? activeReport.steps.reduce<Record<string, number>>((acc, st) => {
         acc[st.frictionSeverity] = (acc[st.frictionSeverity] || 0) + 1
@@ -458,12 +463,9 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
 
   const totalAudits = history.length
   const completedAudits = history.filter((j) => j.status === 'COMPLETED').length
-  const scoredJobs = history
-    .map((j) => j.overallUxScore ?? j.uxScore)
-    .filter((v): v is number => typeof v === 'number')
-  const avgScore = scoredJobs.length
-    ? Math.round(scoredJobs.reduce((a, b) => a + b, 0) / scoredJobs.length)
-    : 0
+  const historyAverage = averageScore(history)
+  const avgScore = historyAverage === null ? '—' : Math.round(historyAverage)
+  const adminAverage = averageScore(adminJobs)
   const activeAgents = polling ? selected.length : 0
 
   const availablePersonas: PersonaId[] =
@@ -869,7 +871,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
                   </thead>
                   <tbody>
                     {history.map((job) => {
-                      const jobScore = job.overallUxScore ?? job.uxScore
+                      const score = jobScore(job)
                       return (
                         <tr key={job.jobId} className="border-b border-slate-100 hover:bg-slate-50/70">
                           <td className="py-3 pr-3 font-mono text-xs text-slate-700">{job.jobId}</td>
@@ -889,7 +891,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
                             {job.url || '—'}
                           </td>
                           <td className="py-3 px-2 text-slate-600 text-xs capitalize">{job.viewport || 'desktop'}</td>
-                          <td className="py-3 px-2 font-bold text-indigo-600">{jobScore ?? '—'}</td>
+                          <td className="py-3 px-2 font-bold text-indigo-600">{score ?? '—'}</td>
                           <td className="py-3 px-2">
                             <span
                               className={`text-xs px-2.5 py-1 rounded-full font-medium whitespace-nowrap ${statusBadge(
@@ -937,9 +939,15 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
           <div className="bg-white rounded-2xl border border-rose-200 shadow-sm p-8" role="alert">
             <h1 className="text-2xl font-bold text-rose-700 mb-2">Audit failed</h1>
             <p className="text-sm text-slate-600">
-              No persona produced a report
-              {missing.length > 0 ? `: ${missing.map(personaName).join(', ')}` : ''}.
+              {reports.length === 0 ? 'No persona produced a report' : 'No persona completed the audit'}
+              {failed.length + missing.length > 0 ? `: ${[...failed, ...missing].map(personaName).join(', ')}` : ''}.
             </p>
+            {reports.map((r) => (
+              <p key={r.personaId} className="text-sm text-slate-600 mt-3" dir="auto">
+                <span className="font-semibold text-slate-800">{personaName(r.personaId)} failed. </span>
+                {r.summary}
+              </p>
+            ))}
             <div className="text-xs text-slate-400 mt-2 font-mono">
               {activeJobMeta.jobId} · {activeJobMeta.viewport || 'desktop'}
             </div>
@@ -951,33 +959,41 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
             <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 mb-6">
               <div className="flex items-center justify-between flex-wrap gap-4">
                 <div className="flex items-center gap-4">
-                  <svg width="100" height="100" viewBox="0 0 100 100">
-                    <circle cx="50" cy="50" r="42" stroke="#e2e8f0" strokeWidth="8" fill="none" />
-                    <circle
-                      cx="50"
-                      cy="50"
-                      r="42"
-                      stroke="#4f46e5"
-                      strokeWidth="8"
-                      fill="none"
-                      strokeDasharray={circumference}
-                      strokeDashoffset={offset}
-                      strokeLinecap="round"
-                      transform="rotate(-90 50 50)"
-                    />
-                    <text x="50" y="54" textAnchor="middle" className="text-xl font-bold" fill="#1e293b">
-                      {score}
-                    </text>
-                  </svg>
+                  {!activeFailed && (
+                    <svg width="100" height="100" viewBox="0 0 100 100">
+                      <circle cx="50" cy="50" r="42" stroke="#e2e8f0" strokeWidth="8" fill="none" />
+                      <circle
+                        cx="50"
+                        cy="50"
+                        r="42"
+                        stroke="#4f46e5"
+                        strokeWidth="8"
+                        fill="none"
+                        strokeDasharray={circumference}
+                        strokeDashoffset={offset}
+                        strokeLinecap="round"
+                        transform="rotate(-90 50 50)"
+                      />
+                      <text x="50" y="54" textAnchor="middle" className="text-xl font-bold" fill="#1e293b">
+                        {score}
+                      </text>
+                    </svg>
+                  )}
                   <div>
-                    <div className="text-sm text-slate-500">Weighted UX Score</div>
-                    <div
-                      className={`text-lg font-bold ${
-                        score >= 70 ? 'text-emerald-600' : score >= 40 ? 'text-amber-600' : 'text-rose-600'
-                      }`}
-                    >
-                      {score >= 70 ? 'Good' : score >= 40 ? 'Needs Work' : 'Poor'}
-                    </div>
+                    {activeFailed ? (
+                      <div className="text-lg font-bold text-rose-600">{personaName(activeReport.personaId)} failed</div>
+                    ) : (
+                      <>
+                        <div className="text-sm text-slate-500">Weighted UX Score</div>
+                        <div
+                          className={`text-lg font-bold ${
+                            score >= 70 ? 'text-emerald-600' : score >= 40 ? 'text-amber-600' : 'text-rose-600'
+                          }`}
+                        >
+                          {score >= 70 ? 'Good' : score >= 40 ? 'Needs Work' : 'Poor'}
+                        </div>
+                      </>
+                    )}
                     {activeJobMeta && (
                       <div className="text-xs text-slate-400 mt-0.5 font-mono">
                         {activeJobMeta.jobId} · {activeJobMeta.viewport || 'desktop'}
@@ -986,29 +1002,33 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-2">
-                  {(['ALL', 'HIGH', 'MEDIUM', 'LOW'] as const).map((sev) => (
-                    <button
-                      key={sev}
-                      onClick={() => setSeverityFilter(sev)}
-                      className={`text-xs px-3 py-1.5 rounded-full font-medium border whitespace-nowrap cursor-pointer ${
-                        severityFilter === sev
-                          ? 'bg-indigo-600 text-white border-indigo-600'
-                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                      }`}
-                    >
-                      {sev} {sev !== 'ALL' ? severityCounts[sev] || 0 : activeReport?.steps.length || 0}
-                    </button>
-                  ))}
-                </div>
+                {!hasNoSteps && (
+                  <div className="flex flex-wrap gap-2">
+                    {(['ALL', 'HIGH', 'MEDIUM', 'LOW'] as const).map((sev) => (
+                      <button
+                        key={sev}
+                        onClick={() => setSeverityFilter(sev)}
+                        className={`text-xs px-3 py-1.5 rounded-full font-medium border whitespace-nowrap cursor-pointer ${
+                          severityFilter === sev
+                            ? 'bg-indigo-600 text-white border-indigo-600'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        {sev} {sev !== 'ALL' ? severityCounts[sev] || 0 : activeReport?.steps.length || 0}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
-            {missing.length > 0 && (
+            {missing.length + failed.length > 0 && (
               <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 mb-6 text-sm text-amber-800" role="alert">
-                <span className="font-semibold">Partial results:</span> no report from{' '}
-                {missing.map(personaName).join(', ')}.{' '}
-                {reports.length} of {activeJobMeta?.personas?.length} personas reported.
+                <span className="font-semibold">Partial results:</span>{' '}
+                {failed.length > 0 && `${failed.map(personaName).join(', ')} failed. `}
+                {missing.length > 0 && `${failed.length > 0 ? 'No' : 'no'} report from ${missing.map(personaName).join(', ')}. `}
+                {reports.length - failed.length} of {activeJobMeta?.personas?.length ?? reports.length} personas{' '}
+                {failed.length > 0 ? 'completed' : 'reported'}.
               </div>
             )}
 
@@ -1032,6 +1052,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
                     }`}
                   >
                     {p}
+                    {failed.includes(p) && <span className="text-rose-600"> · failed</span>}
                   </button>
                 ))}
               </div>
@@ -1123,7 +1144,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
                     </div>
                   </div>
                 </div>
-              ) : (
+              ) : hasNoSteps ? null : (
                 <div className="bg-slate-100 rounded-xl p-8 text-center text-slate-500 text-sm mb-6">
                   Select a completed audit from Status &amp; History or run a new test to view screenshots and video.
                 </div>
@@ -1163,60 +1184,62 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
               )}
             </div>
 
-            <div className="space-y-4">
-              <h2 className="text-lg font-bold text-slate-900">Step-by-Step Friction Breakdown</h2>
-              {filteredSteps.map((st) => (
-                <div key={st.stepNumber} className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6">
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-3">
-                      <span className="w-8 h-8 rounded-full bg-indigo-50 text-indigo-700 flex items-center justify-center font-bold text-sm">
-                        {st.stepNumber}
+            {!hasNoSteps && (
+              <div className="space-y-4">
+                <h2 className="text-lg font-bold text-slate-900">Step-by-Step Friction Breakdown</h2>
+                {filteredSteps.map((st) => (
+                  <div key={st.stepNumber} className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6">
+                    <div className="flex items-center justify-between mb-3">
+                      <div className="flex items-center gap-3">
+                        <span className="w-8 h-8 rounded-full bg-indigo-50 text-indigo-700 flex items-center justify-center font-bold text-sm">
+                          {st.stepNumber}
+                        </span>
+                        <span className="font-semibold text-slate-900">Step {st.stepNumber}</span>
+                      </div>
+                      <span className={`text-xs px-2.5 py-1 rounded-full font-medium ${severityPill(st.frictionSeverity)}`}>
+                        {st.frictionSeverity}
                       </span>
-                      <span className="font-semibold text-slate-900">Step {st.stepNumber}</span>
                     </div>
-                    <span className={`text-xs px-2.5 py-1 rounded-full font-medium ${severityPill(st.frictionSeverity)}`}>
-                      {st.frictionSeverity}
-                    </span>
-                  </div>
 
-                  <div className="grid md:grid-cols-2 gap-4 text-sm mb-3">
-                    <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/60">
-                      <div className="text-xs text-slate-500 font-semibold mb-1">Thought Process</div>
-                      <p className="text-slate-700" dir="auto">
-                        {st.thought}
-                      </p>
+                    <div className="grid md:grid-cols-2 gap-4 text-sm mb-3">
+                      <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/60">
+                        <div className="text-xs text-slate-500 font-semibold mb-1">Thought Process</div>
+                        <p className="text-slate-700" dir="auto">
+                          {st.thought}
+                        </p>
+                      </div>
+                      <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/60">
+                        <div className="text-xs text-slate-500 font-semibold mb-1">Action Taken</div>
+                        <div className="text-slate-700 font-mono text-xs">
+                          {st.action.type} {st.action.elementId !== null ? `#${st.action.elementId}` : ''}{' '}
+                          {st.action.value ? `(${st.action.value})` : ''}
+                        </div>
+                      </div>
                     </div>
-                    <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/60">
-                      <div className="text-xs text-slate-500 font-semibold mb-1">Action Taken</div>
-                      <div className="text-slate-700 font-mono text-xs">
-                        {st.action.type} {st.action.elementId !== null ? `#${st.action.elementId}` : ''}{' '}
-                        {st.action.value ? `(${st.action.value})` : ''}
+
+                    <div className="space-y-2 text-sm">
+                      <div>
+                        <span className="font-semibold text-slate-800">Issue: </span>
+                        <span className="text-slate-600" dir="auto">
+                          {st.issueDescription}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="font-semibold text-indigo-700">Recommendation: </span>
+                        <span className="text-slate-700" dir="auto">
+                          {st.recommendation}
+                        </span>
                       </div>
                     </div>
                   </div>
-
-                  <div className="space-y-2 text-sm">
-                    <div>
-                      <span className="font-semibold text-slate-800">Issue: </span>
-                      <span className="text-slate-600" dir="auto">
-                        {st.issueDescription}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="font-semibold text-indigo-700">Recommendation: </span>
-                      <span className="text-slate-700" dir="auto">
-                        {st.recommendation}
-                      </span>
-                    </div>
+                ))}
+                {filteredSteps.length === 0 && (
+                  <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-8 text-center text-slate-500">
+                    No friction steps found for filter &quot;{severityFilter}&quot;.
                   </div>
-                </div>
-              ))}
-              {filteredSteps.length === 0 && (
-                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-8 text-center text-slate-500">
-                  No friction steps found for filter &quot;{severityFilter}&quot;.
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -1236,14 +1259,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
               <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5">
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Global Avg UX Score</p>
                 <p className="mt-2 text-2xl font-bold text-indigo-700">
-                  {(() => {
-                    const scored = adminJobs
-                      .map((j) => j.overallUxScore ?? j.uxScore)
-                      .filter((v): v is number => typeof v === 'number')
-                    return scored.length
-                      ? (scored.reduce((a, b) => a + b, 0) / scored.length).toFixed(1)
-                      : '-'
-                  })()}
+                  {adminAverage === null ? '-' : adminAverage.toFixed(1)}
                 </p>
               </div>
               <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5">
@@ -1295,7 +1311,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
                           {job.url}
                         </td>
                         <td className="py-3 px-3 font-semibold text-indigo-700">
-                          {job.overallUxScore ?? job.uxScore ?? '-'}
+                          {jobScore(job) ?? '-'}
                         </td>
                         <td className="py-3 px-3">
                           <span
