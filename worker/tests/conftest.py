@@ -64,7 +64,7 @@ def aws(env, monkeypatch):
         ddb = boto3.client("dynamodb", region_name="us-east-1")
         ddb.create_table(
             TableName=TABLE, BillingMode="PAY_PER_REQUEST",
-            KeySchema=[{"AttributeName": "jobId", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
+            KeySchema=[{"AttributeName": "jobId", "KeyType": "HASH"}, {"AttributeName": "itemType", "KeyType": "RANGE"}],
             AttributeDefinitions=[{"AttributeName": "jobId", "AttributeType": "S"},
-                                  {"AttributeName": "SK", "AttributeType": "S"}])
+                                  {"AttributeName": "itemType", "AttributeType": "S"}])
         yield s3, ddb

@@ -15,7 +15,7 @@ def _keys(s3):
 
 
 def _row(ddb, job, persona):
-    return ddb.get_item(TableName=TABLE, Key={"jobId": {"S": job}, "SK": {"S": persona}}).get("Item")
+    return ddb.get_item(TableName=TABLE, Key={"jobId": {"S": job}, "itemType": {"S": f"PERSONA#{persona}"}}).get("Item")
 
 
 def test_upload_keys_content_types_and_count(aws):
@@ -50,7 +50,7 @@ def test_no_clients_without_bucket_or_table(env, monkeypatch):
 
 def test_status_writes_keep_other_attributes(aws):
     _, ddb = aws
-    ddb.put_item(TableName=TABLE, Item={"jobId": {"S": "job-1"}, "SK": {"S": "non_tech_user"},
+    ddb.put_item(TableName=TABLE, Item={"jobId": {"S": "job-1"}, "itemType": {"S": "PERSONA#non_tech_user"},
                                         "url": {"S": "https://shop/"}})
     st = Storage(Config(job_id="job-1", persona="non_tech_user"))
     st.set_status("RUNNING")
@@ -61,6 +61,20 @@ def test_status_writes_keep_other_attributes(aws):
     assert row["status"] == {"S": "COMPLETED"} and row["uxScore"] == {"N": "77"}
     assert row["reportKey"] == {"S": "reports/job-1/non_tech_user/report.json"}
     assert row["url"] == {"S": "https://shop/"}
+
+
+def test_status_is_written_under_the_persona_item_type_only(aws):
+    """get-job and finalize-job read persona rows by the PERSONA# prefix; METADATA is not the worker's row."""
+    _, ddb = aws
+    metadata = {"jobId": {"S": "job-k"}, "itemType": {"S": "METADATA"}, "status": {"S": "PENDING"}}
+    ddb.put_item(TableName=TABLE, Item=metadata)
+    st = Storage(Config(job_id="job-k", persona="non_tech_user"))
+    st.set_status("RUNNING")
+    st.set_status("COMPLETED", uxScore=50, reportKey="reports/job-k/non_tech_user/report.json")
+    rows = {(r["jobId"]["S"], r["itemType"]["S"]): r for r in ddb.scan(TableName=TABLE)["Items"]}
+    assert set(rows) == {("job-k", "METADATA"), ("job-k", "PERSONA#non_tech_user")}
+    assert rows["job-k", "METADATA"] == metadata
+    assert rows["job-k", "PERSONA#non_tech_user"]["status"] == {"S": "COMPLETED"}
 
 
 def test_failing_status_write_never_stops_the_run(aws, stub_url, monkeypatch):
@@ -93,7 +107,7 @@ def test_full_mock_run_uploads_everything_the_report_points_to(aws, stub_url):
 @pytest.mark.parametrize("status", ["RUNNING", "COMPLETED"])
 def test_a_new_attempt_removes_the_old_error(aws, status):
     _, ddb = aws
-    ddb.put_item(TableName=TABLE, Item={"jobId": {"S": "job-r"}, "SK": {"S": "non_tech_user"},
+    ddb.put_item(TableName=TABLE, Item={"jobId": {"S": "job-r"}, "itemType": {"S": "PERSONA#non_tech_user"},
                                         "url": {"S": "https://shop/"}})
     st = Storage(Config(job_id="job-r", persona="non_tech_user"))
     st.set_status("FAILED", error="crash: OSError: x")

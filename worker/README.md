@@ -69,10 +69,10 @@ New behaviour gets a failing test first (commit "tests ... (red)"), then the cod
 | `ux_agent/agent.py` | the loop |
 | `ux_agent/report.py` | contract report + uxScore + validator |
 | `ux_agent/storage.py` | local disk; S3 upload + DynamoDB status when `S3_BUCKET` / `JOBS_TABLE` set |
-| `Dockerfile` | week 3 draft (Playwright base image, env-driven) |
+| `Dockerfile` | worker image (Playwright base image, env-driven, mock LLM by default) |
 | `docs/` | plan, decisions, progress log, context (project memory) |
 
 ## Safety built in (course requirement)
-* Hard cap `MAX_STEPS` ≤ 10 (validated), 2–3 s random sleep between steps, 150 s runtime budget enforced on LLM calls.
+* Hard cap `MAX_STEPS` ≤ 10 (validated), 2–3 s random sleep between steps, 100 s runtime budget enforced on LLM calls.
 * Loop detection with an early warning to the model, then a hard stop.
 * Navigation limited to the start URL's host (`ALLOWED_HOSTS`); only test the team's own demo site.

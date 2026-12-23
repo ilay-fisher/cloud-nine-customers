@@ -9,7 +9,7 @@ dashboard + demo shop (`/frontend`, `/demo-site`).
 - AWS Academy Learner Lab: **us-east-1 only**, **LabRole only** (no new IAM roles), CLI creds expire every **4 h**.
 - Develop and test locally first; only test against the team's own demo site.
 - Mandatory safety: ≤ 10 steps, 2–3 s sleep between steps, stop on loops.
-- Fargate: Step Functions Map with `MaxConcurrency: 3`, `TimeoutSeconds: 180` per task → worker budget 150 s.
+- Fargate: Step Functions Map with `MaxConcurrency: 3`, `TimeoutSeconds: 180` per task in the work plan (420 deployed) → worker budget 100 s, because the 180 s also covers container start-up.
 - **Bedrock is NOT available in the student lab.** LLM = Gemini (free tier) for production/PoC, maybe a small paid
   budget later. For now the team runs only the **mock** LLM; Claude does the testing.
 
@@ -34,8 +34,8 @@ Worker additions (tell the frontend): `status` is `COMPLETED` or `FAILED`; `acti
 `action.value` appears only for type/select/scroll; `videoKey` is `null` if recording failed.
 `debug.json` (stop reason, scores, timings) sits next to the report and is not part of the contract.
 
-## DynamoDB (to confirm with infra owner)
-Table `JobsTable`, PK `jobId`, SK `metadata` | `personaId`. Worker writes on its persona row:
+## DynamoDB (confirmed by the infra owner)
+Table `CloudNineJobs`, partition key `jobId`, sort key `itemType`: `METADATA` | `PERSONA#<personaId>`. Worker writes on its persona row:
 `status` RUNNING → COMPLETED/FAILED, `updatedAt` (N), `uxScore` (N), `reportKey` (S), and on FAILED `error` (S, one line).
 After an upload failure there is no `reportKey`. A new run of the same row removes `error`.
-The worker currently assumes the sort key attribute is named `SK`: **confirm**.
+The worker never writes the `METADATA` row. The API Lambdas find persona rows by the `PERSONA#` prefix.

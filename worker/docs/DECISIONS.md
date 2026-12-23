@@ -39,3 +39,6 @@
 | 2026-12-22 | `MAX_RUNTIME_SECONDS` >= 30, step delay >= 2 s unless the provider is mock (handoff included), no decision means `FAILED` | 0 steps scored 75; the delay is a course safety rule | done |
 | 2026-12-22 | A model action that is not an object, or click/type/select without `elementId`, is an LLM error | it must not reach the report as a valid action | done |
 | 2026-12-23 | The prompts say the marker boxes are drawn by the tool and must not be judged | in the first real run the model reported our marker colour as the site's | done |
+| 2026-12-23 | Default `MAX_RUNTIME_SECONDS` 150 → 100 | the plan's 180 s also counts Fargate start-up and image pull; a real run took 30 s for 4 steps | done, start-up not measured |
+| 2026-12-23 | The Docker image defaults to `LLM_PROVIDER=mock`, with a warning in the log | an install on a clean account must work without a key | done |
+| 2026-12-23 | Persona rows use sort key `itemType` = `PERSONA#<personaId>` (was `SK` = persona id) | matches the deployed table; get-job and finalize-job filter on `PERSONA#` | confirmed by the infra owner |
