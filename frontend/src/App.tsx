@@ -8,6 +8,8 @@ import { missingPersonas, noReportsMessage } from './api/polling'
 import { createSessionLife } from './api/session'
 import { applyResume, captureResume, type ResumePoint } from './media/resume'
 import { createMediaRefresher, mediaView, mergeReports, type MediaSnapshot } from './media/mediaRefresh'
+import { createImagePreloader, screenshotUrls } from './media/preload'
+import { ScreenshotImage } from './media/ScreenshotImage'
 
 type Screen = 'new' | 'status' | 'report' | 'admin'
 type AuthMode = 'signin' | 'signup' | 'confirm'
@@ -429,6 +431,14 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
   const shotView = mediaView(replayStep?.screenshotUrl, shotState)
   const videoState = activeVideoKey ? mediaStates[activeVideoKey] : undefined
   const videoView = mediaView(activeReport?.videoUrl, videoState)
+  // Fetch the replay screenshots before they are asked for, while the report is open.
+  const [preloader] = useState(() => createImagePreloader(() => new Image()))
+  useEffect(() => {
+    if (screen !== 'report') return
+    preloader.load(screenshotUrls(reports, activeReport?.personaId))
+    return preloader.stop
+  }, [preloader, screen, reports, activeReport?.personaId])
+
   const missing = missingPersonas(activeJobMeta?.personas, reports)
   const auditFailed = activeJobMeta !== null && isAuditFailed(reports)
   const failed = failedPersonas(reports)
@@ -1082,22 +1092,25 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
                   </div>
 
                   <div className="relative bg-slate-950 flex items-center justify-center min-h-[320px]">
-                    {shotView === 'media' ? (
-                      <img
-                        key={`${replayStep.screenshotKey}:${shotState?.attempt ?? 0}`}
-                        src={replayStep.screenshotUrl}
-                        alt={`Step ${replayStep.stepNumber}`}
-                        className="w-full max-h-[520px] object-contain"
-                        onError={() => activeJobMeta && media.fail(activeJobMeta.jobId, replayStep.screenshotKey)}
-                      />
-                    ) : (
-                      <MediaFallback
-                        label="Screenshot"
-                        loading={shotView === 'refreshing'}
-                        error={shotState?.error}
-                        onRetry={() => activeJobMeta && media.retry(activeJobMeta.jobId, replayStep.screenshotKey)}
-                      />
-                    )}
+                    <ScreenshotImage
+                      key={activeJobMeta?.jobId}
+                      screenshotKey={replayStep.screenshotKey}
+                      attempt={shotState?.attempt}
+                      viewport={activeJobMeta?.viewport}
+                      src={replayStep.screenshotUrl}
+                      alt={`Step ${replayStep.stepNumber}`}
+                      onError={() => activeJobMeta && media.fail(activeJobMeta.jobId, replayStep.screenshotKey)}
+                      fallback={
+                        shotView !== 'media' && (
+                          <MediaFallback
+                            label="Screenshot"
+                            loading={shotView === 'refreshing'}
+                            error={shotState?.error}
+                            onRetry={() => activeJobMeta && media.retry(activeJobMeta.jobId, replayStep.screenshotKey)}
+                          />
+                        )
+                      }
+                    />
                     <span className="absolute top-3 left-3 text-xs bg-indigo-600/90 text-white px-2.5 py-1 rounded-md font-mono">
                       {replayStep.action.type}{' '}
                       {replayStep.action.elementId != null ? `#${replayStep.action.elementId}` : ''}
