@@ -31,6 +31,7 @@ pytest -q tests/test_gemini.py # one file
 | `test_redaction.py` | AWS secrets never reach a log or file |
 | `test_secrets_and_status.py` | API keys never reach any output, the final status is not lost silently, bad settings end as `FAILED` |
 | `test_marker_prompt.py` | the prompts say the marker boxes are not part of the site, only when a screenshot is sent |
+| `test_task_budget.py` | the default budget fits the 180 s task, the image defaults to the mock, a mock run warns |
 | `test_housekeeping.py` | `.env.example` complete and docker-safe |
 | `test_e2e_mock.py` | full run on `demo_stub/` with the mock LLM, desktop + mobile: SoM, actions, video, report |
 

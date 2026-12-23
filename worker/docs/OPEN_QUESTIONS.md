@@ -6,8 +6,8 @@ Still open:
 2. DynamoDB sort key attribute name (`SK`?) and final env var names: ask infra owner
 3. Which hosted provider for the PoC (`anthropic` or `gemini`), `claude-haiku-5-5` is confirmed by a real call, the Gemini names are not
 4. Does the Learner Lab Fargate setup have outbound internet (needed to call the LLM API)?
-5. The Dockerfile still sets `LLM_PROVIDER=gemini`: owner decides whether to change it
-6. Does the 180 s task timeout include Fargate start-up? The worker budget does not cover it
+5. ~~Dockerfile default provider~~ → `mock` (2026-12-23)
+6. How long does Fargate start-up take with this image? The 100 s worker budget allows about 60 s; nobody has measured it
 7. For the `demo-site` owner: a new route keeps the previous scroll position, so the cart can open below its
    checkout button. Intended?
 8. For the `demo-site` owner: checkout is reachable with an empty cart. Intended?

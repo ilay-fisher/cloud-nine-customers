@@ -9,7 +9,7 @@ dashboard + demo shop (`/frontend`, `/demo-site`).
 - AWS Academy Learner Lab: **us-east-1 only**, **LabRole only** (no new IAM roles), CLI creds expire every **4 h**.
 - Develop and test locally first; only test against the team's own demo site.
 - Mandatory safety: ≤ 10 steps, 2–3 s sleep between steps, stop on loops.
-- Fargate: Step Functions Map with `MaxConcurrency: 3`, `TimeoutSeconds: 180` per task → worker budget 150 s.
+- Fargate: Step Functions Map with `MaxConcurrency: 3`, `TimeoutSeconds: 180` per task → worker budget 100 s, because the 180 s also covers container start-up.
 - **Bedrock is NOT available in the student lab.** LLM = Gemini (free tier) for production/PoC, maybe a small paid
   budget later. For now the team runs only the **mock** LLM; Claude does the testing.
 

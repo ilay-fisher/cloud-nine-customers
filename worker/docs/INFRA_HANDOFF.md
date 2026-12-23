@@ -15,11 +15,11 @@ on x86_64 in GitHub Actions. **Not tested:** real AWS, LabRole, this image on x8
 | `VIEWPORT` | yes | `desktop` or `mobile` (default `desktop`) |
 | `S3_BUCKET` | yes | bucket name; empty = nothing is uploaded |
 | `JOBS_TABLE` | yes | table name; empty = no status is written |
-| `LLM_PROVIDER` | yes | `mock` for the first deploy, then `anthropic` or `gemini`. **The image defaults to `gemini`** |
+| `LLM_PROVIDER` | yes | `mock` for the first deploy, then `anthropic` or `gemini`. **The image defaults to `mock`** (simulated findings, no key needed) |
 | `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` | for that provider | **secret** |
 | `AWS_REGION` | no | `us-east-1` |
 
-Leave the rest at their defaults; the full list is in `worker/.env.example`.
+Leave the rest at their defaults, and do not set `MAX_RUNTIME_SECONDS` (default 100, see section 5); the full list is in `worker/.env.example`.
 Put the key in Secrets Manager or SSM and reference it under `secrets` in the task definition. Never put it in the image,
 in Terraform/CDK code, or in the Step Functions input (that is visible in the execution history).
 
@@ -67,11 +67,14 @@ A killed or timed-out container cannot write `FAILED`. Add a `Catch` in Step Fun
   Exit `1` also means: the run finished and uploaded its report, but the final status could not be written
   to DynamoDB, so the row may still say `RUNNING`. The Step Functions `Catch` must mark it failed.
 
-## 5. Step Functions timeout: change 180 s
+## 5. Step Functions timeout: 180 s
 
-The worker stops itself so that it ends within about 160 s, plus upload. With `ecs:runTask.sync`, `TimeoutSeconds` counts
-the whole wait for the task, so it also includes Fargate start-up and pulling the 1.1 GB image. 180 s leaves too little.
-**Suggested: `TimeoutSeconds: 420`**, then adjust after measuring a real start. Keep `MaxConcurrency: 3`.
+Keep `TimeoutSeconds: 180` and `MaxConcurrency: 3`, as in the work plan. With `ecs:runTask.sync`, `TimeoutSeconds` counts
+the whole wait for the task, so it also includes Fargate start-up and pulling the 1.1 GB image. That is why the worker's own
+budget is 100 s: steps end by 75 s, the summary by 100 s, and in the worst case browsing ends at about 109 s, plus closing
+the browser and the upload. If start-up takes 60 s, that worst case leaves only about 11 s.
+**Please measure the time from task start to the first log line** in the first cloud run. If it is much over 60 s, lower
+`MAX_RUNTIME_SECONDS` or raise the timeout.
 Use a `Catch` inside the Map, so one failed persona does not fail the other two.
 
 ## 6. Network
