@@ -81,7 +81,7 @@ test('R1: no source file builds a direct S3 URL', () => {
 test('R2: a load error refetches once and remounts the failed media', async () => {
   const h = harness()
   h.refresher.fail('j1', 'a')
-  assert.equal(h.state('a').status, 'refreshing')
+  assert.equal(h.state('a')?.status, 'refreshing')
   await h.resolve([report('p', 'fresh')])
   assert.deepEqual(h.calls, ['j1'])
   assert.equal(h.applied.length, 1)
@@ -95,8 +95,8 @@ test('R2: simultaneous failures share one refetch', async () => {
   h.refresher.fail('j1', 'a')
   await h.resolve([])
   assert.equal(h.calls.length, 1)
-  assert.equal(h.state('a').status, 'ok')
-  assert.equal(h.state('b').status, 'ok')
+  assert.equal(h.state('a')?.status, 'ok')
+  assert.equal(h.state('b')?.status, 'ok')
 })
 
 test('R2: failing again after a refresh is final, with no further requests', async () => {
@@ -105,7 +105,7 @@ test('R2: failing again after a refresh is final, with no further requests', asy
   await h.resolve([])
   h.refresher.fail('j1', 'a')
   h.refresher.fail('j1', 'a')
-  assert.equal(h.state('a').status, 'failed')
+  assert.equal(h.state('a')?.status, 'failed')
   assert.equal(h.calls.length, 1)
 })
 
@@ -115,11 +115,11 @@ test('R2: Retry asks for one more refetch', async () => {
   await h.resolve([])
   h.refresher.fail('j1', 'a')
   h.refresher.retry('j1', 'a')
-  assert.equal(h.state('a').status, 'refreshing')
+  assert.equal(h.state('a')?.status, 'refreshing')
   await h.resolve([])
   assert.equal(h.calls.length, 2)
   h.refresher.fail('j1', 'a')
-  assert.equal(h.state('a').status, 'failed')
+  assert.equal(h.state('a')?.status, 'failed')
   assert.equal(h.calls.length, 2)
 })
 
@@ -129,7 +129,7 @@ test('R2: a link that expires again much later is refreshed again', async () => 
   await h.resolve([])
   h.advance(RETRY_WINDOW_MS + 1)
   h.refresher.fail('j1', 'a')
-  assert.equal(h.state('a').status, 'refreshing')
+  assert.equal(h.state('a')?.status, 'refreshing')
   assert.equal(h.calls.length, 2)
 })
 
@@ -146,7 +146,7 @@ test('R2: a failed refetch shows unavailable and reports the error, even after a
   const h = harness()
   h.refresher.fail('j1', 'a')
   await h.reject(new Error('boom'))
-  assert.equal(h.state('a').status, 'failed')
+  assert.equal(h.state('a')?.status, 'failed')
   h.refresher.retry('j1', 'a')
   h.refresher.reset()
   await h.reject(new Error('Session expired. Please sign in again.'))

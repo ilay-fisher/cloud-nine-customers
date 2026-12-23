@@ -1,5 +1,6 @@
 // Features: F01 Cognito Auth, F02 RBAC Scope, F03 Create, F05 List, F06 Reports, F07 Delete
 import type { JobRequest, Report, PersonaId } from '../types'
+import { pollForReports } from './polling'
 
 const API_URL = (import.meta.env.VITE_API_URL || 'https://0yr75qeir3.execute-api.us-east-1.amazonaws.com').replace(/\/$/, '')
 const REGION = import.meta.env.VITE_AWS_REGION || 'us-east-1'
@@ -160,9 +161,7 @@ export async function submitJob(req: JobRequest): Promise<{ jobId: string }> {
 }
 
 export async function pollReports(jobId: string, personas: PersonaId[]): Promise<Report[]> {
-  const maxAttempts = 90
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    await new Promise((r) => setTimeout(r, 4000))
+  return pollForReports(async () => {
     const res = await fetch(`${API_URL}/jobs/${encodeURIComponent(jobId)}`, {
       method: 'GET',
       headers: authHeaders(),
@@ -171,14 +170,10 @@ export async function pollReports(jobId: string, personas: PersonaId[]): Promise
       signOut()
       throw new Error('Session expired. Please sign in again.')
     }
-    if (!res.ok) continue
+    if (!res.ok) return null
     const data = await res.json()
-    const reports: Report[] = Array.isArray(data.reports) ? data.reports : []
-    if (data.status === 'COMPLETED' || data.status === 'FAILED' || reports.length >= personas.length) {
-      return reports
-    }
-  }
-  throw new Error('Audit timed out while waiting for Fargate workers')
+    return { status: data.status, reports: Array.isArray(data.reports) ? data.reports : [] }
+  }, personas.length)
 }
 
 export async function getReport(jobId: string, personaId: PersonaId): Promise<Report> {

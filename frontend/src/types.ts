@@ -18,6 +18,8 @@ export interface Action {
 export interface Step {
   stepNumber: number
   screenshotKey: string
+  /** Presigned, short-lived; added by GET /jobs/{id}. */
+  screenshotUrl?: string
   thought: string
   action: Action
   frictionSeverity: 'HIGH' | 'MEDIUM' | 'LOW'
@@ -31,6 +33,8 @@ export interface Report {
   status: Status
   uxScore: number
   videoKey: string | null
+  /** Presigned, short-lived; added by GET /jobs/{id}. */
+  videoUrl?: string
   summary: string
   steps: Step[]
 }
