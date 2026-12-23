@@ -1,8 +1,8 @@
 # Tests for infra-backend/ and aws-export/. Fake AWS only: no credentials, nothing is deployed.
 name: infra tests
 on:
-  push: {paths: ["infra-backend/**", "aws-export/**", ".gitattributes", ".github/workflows/infra-tests.yml"]}
-  pull_request: {paths: ["infra-backend/**", "aws-export/**", ".gitattributes", ".github/workflows/infra-tests.yml"]}
+  push: {paths: ["infra-backend/**", "aws-export/**", "worker/Dockerfile", "worker/requirements.txt", "worker/run.py", "worker/ux_agent/**", "worker/.dockerignore", ".gitattributes", ".github/workflows/infra-tests.yml"]}
+  pull_request: {paths: ["infra-backend/**", "aws-export/**", "worker/Dockerfile", "worker/requirements.txt", "worker/run.py", "worker/ux_agent/**", "worker/.dockerignore", ".gitattributes", ".github/workflows/infra-tests.yml"]}
 permissions: {contents: read}
 jobs:
   lambdas:
@@ -38,3 +38,28 @@ jobs:
         shell: powershell
         run: python -m pytest -v infra-backend/tests/test_deploy.py infra-backend/tests/test_verify.py
         env: {PS_EXE: powershell}
+  # The worker image, built the way deploy.ps1 builds it, then one mock run of it on x86_64 (as Fargate).
+  worker-image:
+    runs-on: ubuntu-latest
+    services:
+      registry: {image: "registry:2", ports: ["5000:5000"]}
+    steps:
+      - uses: actions/checkout@v4
+      - name: build and push with a docker-container builder
+        run: |
+          docker buildx create --name ci-worker --driver docker-container --driver-opt network=host
+          docker buildx build --builder ci-worker --platform linux/amd64 --provenance=false \
+            --tag localhost:5000/cloud-nine-worker:ci --push worker
+      - name: imports, user and a mock run against the demo stub
+        run: |
+          image=localhost:5000/cloud-nine-worker:ci
+          docker run --rm "$image" python -c "import anthropic, playwright, boto3, PIL; print('imports ok')"
+          test "$(docker run --rm "$image" id -un)" = pwuser
+          mkdir out && chmod 777 out
+          docker run --rm -v "$PWD/worker/demo_stub:/stub:ro" -v "$PWD/out:/tmp/out" "$image" sh -c \
+            'python -m http.server 8000 -d /stub >/dev/null 2>&1 & sleep 2
+             JOB_ID=ci URL=http://localhost:8000/index.html PERSONA=non_tech_user python /app/run.py'
+          dir=out/reports/ci/non_tech_user
+          grep -q '"status": *"COMPLETED"' "$dir/report.json"
+          test -s "$dir/session.webm"
+          test -s "$dir/step_1.png"

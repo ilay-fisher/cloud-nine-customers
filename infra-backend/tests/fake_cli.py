@@ -1,4 +1,4 @@
-"""Fake `aws`, `docker` and `npm` for the script tests. Nothing here reaches a network.
+"""Fake `aws`, `docker`, `npm` and `df` for the script tests. Nothing here reaches a network.
 
 Usage: fake_cli.py <tool> <args...>. State lives in FAKE_STATE_DIR: calls.jsonl records every call
 (with the content of any file:// argument), world.json remembers what was "created", so a rerun
@@ -99,9 +99,27 @@ def aws(args, world):
     if command == "cognito-idp create-user-pool-client":
         made["client"] = "fakeclientid"
         return made["client"]
+    if command == "apigatewayv2 create-route":
+        routes = made.setdefault("routes", {})
+        key = opt(args, "--route-key")
+        if key in routes:
+            fail("An error occurred (ConflictException) when calling the CreateRoute operation: "
+                 f"Route with key {key} already exists for this API")
+        routes[key] = opt(args, "--target")
+        return {}
+    if command == "apigatewayv2 get-routes":
+        return {"Items": [{"RouteKey": k, "Target": t} for k, t in made.get("routes", {}).items()]}
+    if command in ("lambda add-permission", "apigatewayv2 create-stage"):
+        key = command + " " + (opt(args, "--function-name") or "")
+        if key in made:
+            fail("An error occurred (ResourceConflictException) when calling the AddPermission operation: "
+                 "The statement id (apigw-fakeapi) provided already exists." if op == "add-permission" else
+                 "An error occurred (ConflictException) when calling the CreateStage operation: "
+                 "Stage already exists")
+        made[key] = True
+        return {}
     if command in ("cognito-idp create-group", "cognito-idp admin-create-user", "ecr create-repository",
-                   "logs create-log-group", "apigatewayv2 create-route", "lambda add-permission",
-                   "apigatewayv2 create-stage"):
+                   "logs create-log-group"):
         key = command + " " + " ".join(a for a in args[2:] if not a.startswith(("file", "integrations/")))
         if key in made:
             fail(f"An error occurred (AlreadyExists) when calling {op}")
@@ -136,7 +154,8 @@ def aws(args, world):
         made["authorizer"] = "fakeauth"
         return made["authorizer"]
     if command == "apigatewayv2 create-integration":
-        return "fakeintegration"
+        made["integrations"] = made.get("integrations", 0) + 1
+        return f"int{made['integrations']}"
     if command == "s3 sync" and not Path(args[2]).is_dir():
         fail(f"The user-provided path {args[2]} does not exist.", 255)
     return {}
@@ -170,7 +189,16 @@ def main():
     if tool == "docker":
         if args[0] == "login":
             sys.stdin.read()
-        print(f"{args[0]}: progress goes to stderr", file=sys.stderr)
+        command = " ".join(args[:2]) if args[0] == "buildx" else args[0]
+        failing = json.loads(os.environ.get("FAKE_SCENARIO") or "{}").get("fail", {})
+        if f"docker {command}" in failing:
+            fail(failing[f"docker {command}"], 1)
+        print(f"{command}: progress goes to stderr", file=sys.stderr)
+        if command == "info":
+            print(os.environ.get("FAKE_DOCKER_ROOT", "/no/such/docker/root"))
+    if tool == "df":
+        print("Filesystem 1024-blocks Used Available Capacity Mounted on")
+        print(f"overlay 16000000 1 {os.environ.get('FAKE_DF_KB', '100000000')} 1% /")
     if tool == "npm" and args[:2] == ["run", "build"]:
         Path("dist").mkdir(exist_ok=True)
         Path("dist/index.html").write_text("<html></html>")

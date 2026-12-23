@@ -31,7 +31,8 @@ class Sandbox:
             (self.repo / d).mkdir()
         fake = Path(__file__).with_name("fake_cli.py")
         # npm.cmd exists only on Windows; CloudShell and other Linux shells have plain npm
-        for tool in ("aws", "docker", "npm"):
+        # df is POSIX only: the scripts do not look at free disk space on Windows
+        for tool in ("aws", "docker", "npm") + (() if os.name == "nt" else ("df",)):
             if os.name == "nt":
                 (bin_dir / f"{tool}.cmd").write_text(f'@"{sys.executable}" "{fake}" {tool} %*\r\n')
             else:
