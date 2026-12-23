@@ -1307,7 +1307,7 @@ function Dashboard({ notice, onSessionEnd }: { notice: string; onSessionEnd: (no
                         <td className="py-3 px-3 font-mono text-xs text-slate-500" title={job.userId || ''}>
                           {job.userId ? `${job.userId.slice(0, 8)}...` : '-'}
                         </td>
-                        <td className="py-3 px-3 max-w-xs truncate text-slate-700" title={job.url}>
+                        <td className="py-3 px-3 max-w-56 truncate text-slate-700" title={job.url}>
                           {job.url}
                         </td>
                         <td className="py-3 px-3 font-semibold text-indigo-700">
