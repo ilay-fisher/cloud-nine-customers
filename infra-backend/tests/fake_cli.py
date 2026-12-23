@@ -1,4 +1,4 @@
-"""Fake `aws`, `docker` and `npm.cmd` for the script tests. Nothing here reaches a network.
+"""Fake `aws`, `docker` and `npm` for the script tests. Nothing here reaches a network.
 
 Usage: fake_cli.py <tool> <args...>. State lives in FAKE_STATE_DIR: calls.jsonl records every call
 (with the content of any file:// argument), world.json remembers what was "created", so a rerun
@@ -8,6 +8,7 @@ bucket policy is rejected while the bucket's public access block has BlockPublic
 import json
 import os
 import sys
+import zipfile
 from pathlib import Path
 
 STATE = Path(os.environ["FAKE_STATE_DIR"])
@@ -145,6 +146,8 @@ def main():
     world_path = STATE / "world.json"
     world = json.loads(world_path.read_text()) if world_path.is_file() else {}
     record = {"tool": tool, "args": args, "cwd": os.getcwd(), "files": file_args(args) if tool == "aws" else {}}
+    zips = {a: zipfile.ZipFile(a[len("fileb://"):]).namelist() for a in args if a.startswith("fileb://")}
+    record["zips"] = zips
     with (STATE / "calls.jsonl").open("a", encoding="utf-8") as log:
         log.write(json.dumps(record) + "\n")
 
@@ -164,7 +167,7 @@ def main():
         if args[0] == "login":
             sys.stdin.read()
         print(f"{args[0]}: progress goes to stderr", file=sys.stderr)
-    if tool == "npm.cmd" and args[:2] == ["run", "build"]:
+    if tool == "npm" and args[:2] == ["run", "build"]:
         Path("dist").mkdir(exist_ok=True)
         Path("dist/index.html").write_text("<html></html>")
 

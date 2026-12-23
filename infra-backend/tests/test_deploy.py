@@ -114,7 +114,10 @@ def test_clean_account_then_rerun(sandbox):
         "VITE_API_URL", "VITE_AWS_REGION", "VITE_USER_POOL_ID", "VITE_USER_POOL_CLIENT_ID", "VITE_DEMO_URL"]
     assert len([c for c in calls if c["args"][:2] == ["lambda", "create-function"]]) == 5
     assert [c["args"][0] for c in sandbox.calls("docker")] == ["login", "build", "tag", "push"]
-    assert [c["args"] for c in sandbox.calls("npm.cmd")] == [["install"], ["run", "build"]] * 2
+    assert [c["args"] for c in sandbox.calls("npm")] == [["install"], ["run", "build"]] * 2
+    for create in (c for c in calls if c["args"][:2] == ["lambda", "create-function"]):
+        (names,) = create["zips"].values()
+        assert "lambda_function.py" in names  # at the zip root, where the handler setting expects it
     assert {c["args"][3] for c in calls if c["args"][:2] == ["s3", "sync"]} == {
         f"s3://{DEMO}", f"s3://{FRONTEND}"}
 
@@ -135,13 +138,34 @@ def test_clean_account_then_rerun(sandbox):
     assert made == []
 
 
-@pytest.mark.parametrize("tool", ["npm.cmd", "docker"])
+@pytest.mark.parametrize("tool", ["npm", "docker"])
 def test_failed_build_stops_the_deploy(sandbox, tool):
     result = sandbox.script("deploy.ps1", *ARGS, env={"FAKE_FAIL_TOOLS": tool})
     assert result.returncode != 0
     assert "Deployed Successfully" not in result.stdout
     assert sandbox.calls(tool), result.stdout + result.stderr  # it got as far as the failing tool
     assert not [c for c in sandbox.calls() if c["args"][:2] == ["s3", "sync"]]
+
+
+def test_mock_provider_needs_no_key(sandbox):
+    args = ["-LlmProvider", "mock", "-AdminPassword", ARGS[3], "-UserPassword", ARGS[5]]
+    for _ in range(2):
+        result = sandbox.script("deploy.ps1", *args)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "Deployed Successfully" in result.stdout
+    calls = sandbox.calls()
+    assert not [c for c in calls if c["args"][0] == "ssm"]
+    task = json_arg(one(calls, "ecs", "register-task-definition"), "--cli-input-json")
+    (container,) = task["containerDefinitions"]
+    assert "secrets" not in container
+    assert {"name": "LLM_PROVIDER", "value": "mock"} in container["environment"]
+
+
+def test_gemini_without_key_stops_before_any_aws_call(sandbox):
+    result = sandbox.script("deploy.ps1", "-AdminPassword", ARGS[3], "-UserPassword", ARGS[5])
+    assert result.returncode != 0
+    assert "GeminiApiKey is required" in result.stdout + result.stderr
+    assert sandbox.calls() == []
 
 
 def invoke_aws(sandbox, body, scenario):

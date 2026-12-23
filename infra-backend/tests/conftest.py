@@ -30,10 +30,10 @@ class Sandbox:
         for d in ("worker", "frontend", "demo-site"):
             (self.repo / d).mkdir()
         fake = Path(__file__).with_name("fake_cli.py")
-        for tool in ("aws", "docker", "npm.cmd"):
+        # npm.cmd exists only on Windows; CloudShell and other Linux shells have plain npm
+        for tool in ("aws", "docker", "npm"):
             if os.name == "nt":
-                name = tool if tool.endswith(".cmd") else tool + ".cmd"
-                (bin_dir / name).write_text(f'@"{sys.executable}" "{fake}" {tool} %*\r\n')
+                (bin_dir / f"{tool}.cmd").write_text(f'@"{sys.executable}" "{fake}" {tool} %*\r\n')
             else:
                 shim = bin_dir / tool
                 shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake}" {tool} "$@"\n')

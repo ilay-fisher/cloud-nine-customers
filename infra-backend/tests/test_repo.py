@@ -30,17 +30,16 @@ def install_md():
 def script_params(name):
     text = (REPO / "infra-backend" / name).read_text("utf-8")
     block = text[text.index("param("):text.index("\n)", text.index("param("))]
-    params, mandatory = set(), set()
-    for attributes, param in re.findall(r"((?:\[[^\]]*(?:\][^\]\$\[]*)?\]\s*)+)\$(\w+)", block):
-        params.add(param)
-        if "Mandatory" in attributes:
-            mandatory.add(param)
+    # every parameter is declared as [type]$Name; its attributes are in the text before it
+    parts = re.split(r"\[(?:string|switch)\]\$(\w+)", block)
+    params = set(parts[1::2])
+    mandatory = {name for before, name in zip(parts[::2], parts[1::2]) if "Mandatory" in before}
     return params, mandatory
 
 
 def test_install_commands_match_the_scripts():
     text = install_md()
-    for script, expected in (("deploy.ps1", {"GeminiApiKey", "AdminPassword", "UserPassword"}),
+    for script, expected in (("deploy.ps1", {"AdminPassword", "UserPassword"}),
                              ("verify-job.ps1", {"JobId"})):
         params, mandatory = script_params(script)
         assert mandatory == expected
@@ -49,6 +48,13 @@ def test_install_commands_match_the_scripts():
         for command in commands:
             used = set(re.findall(r"(?<!\S)-(\w+)", command))
             assert mandatory <= used <= params, command
+            if script == "deploy.ps1":
+                assert "GeminiApiKey" in used or "-LlmProvider mock" in command, command
+
+
+def test_install_md_documents_the_mock_provider():
+    text = install_md()
+    assert "-LlmProvider mock" in text and "מדומים" in text
 
 
 def test_install_md_history_note():
