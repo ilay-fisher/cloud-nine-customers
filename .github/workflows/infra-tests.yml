@@ -1,0 +1,40 @@
+# Tests for infra-backend/ and aws-export/. Fake AWS only: no credentials, nothing is deployed.
+name: infra tests
+on:
+  push: {paths: ["infra-backend/**", "aws-export/**", ".gitattributes", ".github/workflows/infra-tests.yml"]}
+  pull_request: {paths: ["infra-backend/**", "aws-export/**", ".gitattributes", ".github/workflows/infra-tests.yml"]}
+permissions: {contents: read}
+jobs:
+  lambdas:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r infra-backend/tests/requirements.txt
+      - run: python -m pytest -v infra-backend/tests/test_lambdas.py infra-backend/tests/test_repo.py
+  scripts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install pytest
+      - name: deploy and verify scripts (pwsh)
+        run: python -m pytest -v infra-backend/tests/test_deploy.py infra-backend/tests/test_verify.py
+        env: {PS_EXE: pwsh}
+  scripts-windows-powershell:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install pytest
+      - name: deploy and verify scripts (Windows PowerShell 5.1)
+        shell: powershell
+        run: python -m pytest -v infra-backend/tests/test_deploy.py infra-backend/tests/test_verify.py
+        env: {PS_EXE: powershell}
