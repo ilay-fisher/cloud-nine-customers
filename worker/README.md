@@ -46,6 +46,8 @@ Each step writes `step_N.prompt.txt` (with the answer's JSON schema) and `step_N
 ## Failure behaviour and exit codes
 Exit 0 = `COMPLETED`. Exit 1 = `FAILED` (setup error, crash, upload error, or no LLM decision at all); the row
 gets an `error` attribute and the report summary is a generic sentence, details are in `debug.json` and the log.
+Exit 1 can also mean that the final status could not be written after 3 tries: the report may then be complete while
+the row still says `RUNNING`, with no `error`.
 `report.json` is uploaded last. The agent stops waiting for any LLM call at the deadline inside `MAX_RUNTIME_SECONDS`, also when the
 reply trickles in. Browser shutdown, video and upload come after it (timing in `ux_agent/agent.py`).
 
